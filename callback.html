@@ -1,0 +1,58 @@
+<!doctype html>
+<!--
+Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: Apache-2.0
+
+OIDC popup landing page. Receives ?code=...&state=... (or ?error=...) from
+the IdP, posts the result back to the opener window, and closes itself.
+The main page (oidc-client.js) listens for this postMessage to complete the
+sign-in.
+-->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Signing you in...</title>
+    <style>
+        body { font: 14px sans-serif; padding: 24px; color: #333; }
+        .ok { color: #1a7f37; }
+        .err { color: #b30000; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+    <p id="msg">Completing sign-in...</p>
+    <script>
+        (function () {
+            var url = new URL(window.location.href);
+            var code = url.searchParams.get('code');
+            var state = url.searchParams.get('state');
+            var error = url.searchParams.get('error');
+            var errorDescription = url.searchParams.get('error_description');
+
+            var payload = error
+                ? { type: 'oidc-callback', error: error, errorDescription: errorDescription }
+                : { type: 'oidc-callback', code: code, state: state };
+
+            var msg = document.getElementById('msg');
+            try {
+                if (window.opener && !window.opener.closed) {
+                    window.opener.postMessage(payload, window.location.origin);
+                    if (!error) {
+                        msg.className = 'ok';
+                        msg.textContent = 'Signed in. You can close this window.';
+                    } else {
+                        msg.className = 'err';
+                        msg.textContent = error + (errorDescription ? ': ' + errorDescription : '');
+                    }
+                    setTimeout(function () { window.close(); }, error ? 4000 : 200);
+                } else {
+                    msg.className = 'err';
+                    msg.textContent = 'No opener window found. You can close this tab.';
+                }
+            } catch (e) {
+                msg.className = 'err';
+                msg.textContent = 'Failed to notify opener: ' + e.message;
+            }
+        }());
+    </script>
+</body>
+</html>

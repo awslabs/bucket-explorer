@@ -1,0 +1,16 @@
+{
+  "_comment": "Copy this file to config.json (gitignored) to enable the 'Sign in with AWS Identity Center' option in the Settings modal. With config.json absent, the explorer behaves exactly as it did before -- public buckets, raw IAM keys, and temporary credentials still work.",
+  "idp": {
+    "_comment": "OAuth 2.0 / OIDC endpoints of the identity provider. For AWS IAM Identity Center this is your customer-managed application's authorize/token URLs and client_id. PKCE is required; no client secret is used.",
+    "authorizeUrl": "https://YOUR-IDP/oauth2/authorize",
+    "tokenUrl": "https://YOUR-IDP/oauth2/token",
+    "clientId": "YOUR-CLIENT-ID",
+    "scope": "openid"
+  },
+  "aws": {
+    "_comment": "Target AWS account/role. The role's trust policy must allow sts:AssumeRoleWithWebIdentity from the IdP above. durationSeconds is bounded by the role's MaxSessionDuration.",
+    "region": "us-east-1",
+    "roleArn": "arn:aws:iam::111122223333:role/S3BrowserUser",
+    "durationSeconds": 3600
+  }
+}

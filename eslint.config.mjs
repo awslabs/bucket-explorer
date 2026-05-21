@@ -11,6 +11,7 @@ export default [
             globals: {
                 ...globals.browser,
                 AwsSdk: "readonly",
+                OidcClient: "readonly",
                 bootbox: "readonly",
                 moment: "readonly",
                 $: "readonly",

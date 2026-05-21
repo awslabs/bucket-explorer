@@ -275,3 +275,69 @@ If you choose to explore a private S3 bucket then you will need to supply AWS cr
 * IAM credentials: access key ID and secret access key
 * IAM credentials with MFA: access key ID, secret access key, and authentication code from an MFA device
 * STS credentials: access key ID, secret access key, and session token
+
+## Sign in with AWS Identity Center (or any OIDC provider)
+
+When the explorer is hosted centrally (rather than run on your laptop), you can let users authenticate with an OIDC identity provider -- typically AWS IAM Identity Center, but any provider that supports OAuth 2.0 + PKCE will work. The flow is:
+
+1. User picks **Private Bucket (Sign in with AWS Identity Center)** in Settings.
+2. They click **Fetch credentials**. A popup opens to the IdP login page.
+3. After they authenticate, the popup closes and the explorer calls `sts:AssumeRoleWithWebIdentity` with the returned ID token.
+4. The Access Key, Secret Access Key, and Session Token fields are populated automatically.
+5. The user reviews the values and clicks **Query S3** to start browsing.
+
+Tokens stay in memory only. There is no `localStorage`, no `credential_process`, no backend.
+
+### Enabling the option
+
+Drop a `config.json` next to `index.html` (a `config.example.json` is included in this repo). Without `config.json`, the OIDC option is hidden and the explorer behaves exactly as before.
+
+```json
+{
+  "idp": {
+    "authorizeUrl": "https://YOUR-IDP/oauth2/authorize",
+    "tokenUrl": "https://YOUR-IDP/oauth2/token",
+    "clientId": "YOUR-CLIENT-ID",
+    "scope": "openid"
+  },
+  "aws": {
+    "region": "us-east-1",
+    "roleArn": "arn:aws:iam::111122223333:role/S3BrowserUser",
+    "durationSeconds": 3600
+  }
+}
+```
+
+The deployer fills this in once. PKCE removes the need for a client secret -- nothing in `config.json` is sensitive.
+
+### IAM role trust policy
+
+The role that the explorer assumes needs a trust policy that points at your IdP and pins the audience claim. A minimum example:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "Federated": "arn:aws:iam::111122223333:oidc-provider/<idp-issuer-host>" },
+    "Action": "sts:AssumeRoleWithWebIdentity",
+    "Condition": {
+      "StringEquals": {
+        "<idp-issuer-host>:aud": "<oidc-client-id>"
+      }
+    }
+  }]
+}
+```
+
+You will typically also want a `StringLike` on `<idp-issuer-host>:sub` to restrict assumption to specific users or groups. The role's permissions policy is whatever the explorer should be allowed to do on the bucket.
+
+### IAM Identity Center notes
+
+Identity Center exposes OIDC via a customer-managed application. As of this writing, the exact console flow for registering a customer-managed OIDC client (and confirming its `/authorize` and `/token` endpoints work for a single-page app with PKCE) varies; consult the current AWS docs. If your Identity Center setup does not expose a vanilla OIDC + PKCE endpoint to your SPA, a working workaround is to put a Cognito User Pool in front of Identity Center: federate the User Pool to Identity Center via SAML or OIDC, then point `config.json` at the User Pool. The explorer code is unchanged -- only `authorizeUrl`, `tokenUrl`, and `clientId` differ.
+
+### What the explorer does not do (yet)
+
+* No silent refresh of expiring credentials. When the session expires, the user clicks **Fetch credentials** again.
+* No multi-account or multi-role selection. One role per deployment.
+* No backend service. Everything is browser-only.
