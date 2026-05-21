@@ -1,12 +1,13 @@
 // Bundles the AWS SDK v3 surface used by the explorer into a single browser
-// script that exposes a global `AwsSdk` namespace. Keeps the "drop the static
-// files into an S3 bucket" workflow intact for end users.
+// script that exposes a global `AwsSdk` namespace, then assembles the four
+// runtime files (index.html, explorer.css, explorer.js, vendor/aws-sdk-bundle.js)
+// into a clean `dist/` directory ready for deployment to S3.
 import { build } from "esbuild";
-import { mkdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, rm, stat } from "node:fs/promises";
 
 await mkdir("vendor", { recursive: true });
 
-const outfile = "vendor/aws-sdk-bundle.js";
+const bundlePath = "vendor/aws-sdk-bundle.js";
 
 await build({
     entryPoints: ["src/aws-sdk-entry.js"],
@@ -17,7 +18,7 @@ await build({
     minify: true,
     sourcemap: false,
     legalComments: "none",
-    outfile,
+    outfile: bundlePath,
     define: {
         "process.env.NODE_ENV": "\"production\""
     },
@@ -26,5 +27,23 @@ await build({
     }
 });
 
-const { size } = await stat(outfile);
-console.log(`Built ${outfile} (${(size / 1024).toFixed(1)} KB)`);
+const { size } = await stat(bundlePath);
+console.log(`Built ${bundlePath} (${(size / 1024).toFixed(1)} KB)`);
+
+// Assemble the deployable artifact. Anything not in this list is build/dev
+// tooling and is not needed at runtime.
+await rm("dist", { recursive: true, force: true });
+await mkdir("dist/vendor", { recursive: true });
+
+const runtimeFiles = [
+    ["index.html", "dist/index.html"],
+    ["explorer.css", "dist/explorer.css"],
+    ["explorer.js", "dist/explorer.js"],
+    [bundlePath, "dist/vendor/aws-sdk-bundle.js"],
+];
+
+for (const [src, dest] of runtimeFiles) {
+    await copyFile(src, dest);
+}
+
+console.log(`Wrote dist/ (${runtimeFiles.length} files): upload these to your S3 bucket.`);
