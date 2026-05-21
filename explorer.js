@@ -129,6 +129,108 @@ function stripLeadTrailSlash(s) {
 }
 
 //
+// AWS SDK v3 adapters. The original code targeted the AWS SDK v2 surface
+// (callback-style methods, a global `AWS.config`, `s3.makeUnauthenticatedRequest`,
+// `s3.upload`, `s3.getSignedUrl`). v3 has none of those: each client owns its
+// own config, and operations are dispatched via `client.send(new XCommand(...))`.
+// To minimize churn in the controllers below, we provide a small `awsState`
+// wrapper that holds the active region + credentials and exposes thin helpers
+// matching the call shapes the rest of the file already uses.
+//
+const { S3, IAM, STS, LibStorage, S3Presigner } = window.AwsSdk;
+
+const awsState = (() => {
+    let region = 'us-east-1';
+    let credentials = null; // null => anonymous
+    let systemClockOffset = 0;
+
+    // v3 has no makeUnauthenticatedRequest. To talk to public buckets without
+    // signing, we feed the client a placeholder credential (so the signer is
+    // satisfied) and add a finalize-step middleware that strips the
+    // Authorization header before the request is sent.
+    const ANON_CRED = { accessKeyId: 'anonymous', secretAccessKey: 'anonymous' };
+
+    function buildClientConfig() {
+        const cfg = { region: region || 'us-east-1', systemClockOffset };
+        if (credentials && credentials.accessKeyId) {
+            cfg.credentials = credentials;
+        } else {
+            cfg.credentials = ANON_CRED;
+            cfg._anonymous = true;
+        }
+        return cfg;
+    }
+
+    function attachAnonMiddleware(client) {
+        client.middlewareStack.add(
+            (next) => async (args) => {
+                if (args.request && args.request.headers) {
+                    delete args.request.headers.authorization;
+                    delete args.request.headers.Authorization;
+                }
+                return next(args);
+            },
+            { step: 'finalizeRequest', name: 'stripAuthHeader' },
+        );
+    }
+
+    return {
+        update({ region: newRegion, credentials: newCredentials }) {
+            if (newRegion !== undefined) region = newRegion || 'us-east-1';
+            if (newCredentials !== undefined) {
+                credentials = (newCredentials && newCredentials.accessKeyId)
+                    ? newCredentials
+                    : null;
+            }
+        },
+        setSystemClockOffset(offset) { systemClockOffset = offset; },
+        getSystemClockOffset() { return systemClockOffset; },
+        getRegion() { return region; },
+        isAnonymous() { return credentials === null; },
+        getCredentials() { return credentials; },
+
+        s3() {
+            const cfg = buildClientConfig();
+            const anonymous = cfg._anonymous;
+            delete cfg._anonymous;
+            const client = new S3.S3Client(cfg);
+            if (anonymous) attachAnonMiddleware(client);
+            return client;
+        },
+        iam() {
+            const cfg = buildClientConfig();
+            delete cfg._anonymous;
+            return new IAM.IAMClient(cfg);
+        },
+        sts() {
+            const cfg = buildClientConfig();
+            delete cfg._anonymous;
+            return new STS.STSClient(cfg);
+        },
+    };
+})();
+
+// v2 returned errors with .code / .statusCode / .retryable. v3 uses .name and
+// $metadata.httpStatusCode. Normalize to a v2-shaped object so the existing
+// error checks throughout this file keep working.
+function normalizeAwsError(err) {
+    if (!err) return err;
+    if (!err.code && err.name) err.code = err.name;
+    if (!err.statusCode && err.$metadata) err.statusCode = err.$metadata.httpStatusCode;
+    return err;
+}
+
+// Bridge a v3 send() promise back into v2's (err, data) callback shape so we
+// can leave the v2-style call sites mostly intact below.
+function sendCb(client, command, cb) {
+    client.send(command).then(
+        (data) => cb(null, data),
+        (err) => cb(normalizeAwsError(err), null),
+    );
+    return command;
+}
+
+//
 // Shared service that all controllers can use
 //
 function SharedService($rootScope) {
@@ -156,9 +258,7 @@ function SharedService($rootScope) {
         this.viewprefix = null;
         $.fn.dataTableExt.afnFiltering.length = 0;
 
-        // AWS.config.update(settings.cred);
-        // AWS.config.update({ region: settings.region });
-        AWS.config.update(Object.assign(settings.cred, { region: settings.region }));
+        awsState.update({ region: settings.region, credentials: settings.cred });
 
         if (this.skew) {
             this.correctClockSkew(settings.bucket);
@@ -166,14 +266,14 @@ function SharedService($rootScope) {
         }
 
         if (settings.mfa.use === 'yes') {
-            const iam = new AWS.IAM();
+            const iam = awsState.iam();
             DEBUG.log('listMFADevices');
 
-            iam.listMFADevices({}, (err1, data1) => {
+            sendCb(iam, new IAM.ListMFADevicesCommand({}), (err1, data1) => {
                 if (err1) {
                     DEBUG.log('listMFADevices error:', err1);
                 } else {
-                    const sts = new AWS.STS();
+                    const sts = awsState.sts();
                     DEBUG.log('listMFADevices data:', data1);
 
                     const params = {
@@ -183,7 +283,7 @@ function SharedService($rootScope) {
                     };
 
                     DEBUG.log('getSessionToken params:', params);
-                    sts.getSessionToken(params, (err2, data2) => {
+                    sendCb(sts, new STS.GetSessionTokenCommand(params), (err2, data2) => {
                         if (err2) {
                             DEBUG.log('getSessionToken error:', err2);
                         } else {
@@ -193,7 +293,7 @@ function SharedService($rootScope) {
                                 secretAccessKey: data2.Credentials.SecretAccessKey,
                                 sessionToken: data2.Credentials.SessionToken,
                             };
-                            AWS.config.update(this.settings.stscred);
+                            awsState.update({ credentials: this.settings.stscred });
                             $rootScope.$broadcast('broadcastChangeSettings', { settings: this.settings });
                         }
                     });
@@ -234,26 +334,38 @@ function SharedService($rootScope) {
     // S3 endpoint otherwise we might create URLs that are immediately invalid,
     // for example if the client's browser time is 55 minutes behind S3's time.
     shared.correctClockSkew = (Bucket) => {
-        const s3 = new AWS.S3();
+        const s3 = awsState.s3();
         DEBUG.log('Invoke headBucket:', Bucket);
 
-        // Head the bucket to get a Date response. The 'date' header will need
-        // to be exposed in S3 CORS configuration.
-        s3.headBucket({ Bucket }, (err, data) => {
-            if (err) {
-                DEBUG.log('headBucket error:', err);
-            } else {
-                DEBUG.log('headBucket data:', JSON.stringify(data));
-                DEBUG.log('headBucket headers:', JSON.stringify(this.httpResponse.headers));
-
-                if (this.httpResponse.headers.date) {
-                    const date = Date.parse(this.httpResponse.headers.date);
-                    DEBUG.log('headers date:', date);
-                    AWS.config.systemClockOffset = new Date() - date;
-                    DEBUG.log('clock offset:', AWS.config.systemClockOffset);
-                    // Can now safely generate presigned urls
+        // v3 doesn't expose response headers via a callback parameter the way
+        // v2 did, so we drop in a small middleware that captures the raw
+        // response Date header for this single call.
+        let dateHeader;
+        s3.middlewareStack.add(
+            (next) => async (args) => {
+                const result = await next(args);
+                const headers = result && result.response && result.response.headers;
+                if (headers) {
+                    dateHeader = headers.date || headers.Date;
                 }
+                return result;
+            },
+            { step: 'deserialize', name: 'captureDateHeader' },
+        );
+
+        s3.send(new S3.HeadBucketCommand({ Bucket })).then((data) => {
+            DEBUG.log('headBucket data:', JSON.stringify(data));
+            DEBUG.log('headBucket date header:', dateHeader);
+            if (dateHeader) {
+                const date = Date.parse(dateHeader);
+                DEBUG.log('headers date:', date);
+                const offset = new Date() - date;
+                awsState.setSystemClockOffset(offset);
+                DEBUG.log('clock offset:', offset);
+                // Can now safely generate presigned urls
             }
+        }).catch((err) => {
+            DEBUG.log('headBucket error:', normalizeAwsError(err));
         });
     };
 
@@ -304,20 +416,21 @@ function ViewController($scope, SharedService) {
         } else {
             // Authenticated user has clicked on an object so create pre-signed
             // URL and download it in new window/tab
-            const s3 = new AWS.S3();
+            const s3 = awsState.s3();
             const params = {
-                Bucket: $scope.view.settings.bucket, Key: target.dataset.s3key, Expires: 15,
+                Bucket: $scope.view.settings.bucket, Key: target.dataset.s3key,
             };
             DEBUG.log('params:', params);
-            s3.getSignedUrl('getObject', params, (err, url) => {
-                if (err) {
-                    DEBUG.log('err:', err);
-                    SharedService.showError(params, err);
-                } else {
+            S3Presigner.getSignedUrl(s3, new S3.GetObjectCommand(params), { expiresIn: 15 })
+                .then((url) => {
                     DEBUG.log('url:', url);
                     window.open(url, '_blank', 'noopener,noreferrer');
-                }
-            });
+                })
+                .catch((err) => {
+                    const ne = normalizeAwsError(err);
+                    DEBUG.log('err:', ne);
+                    SharedService.showError(params, ne);
+                });
         }
         return false;
     });
@@ -574,21 +687,14 @@ function ViewController($scope, SharedService) {
                 Bucket: data.Name, Prefix: data.Prefix, Delimiter: data.Delimiter, Marker: marker,
             };
 
-            // DEBUG.log("AWS.config:", JSON.stringify(AWS.config));
-
             if ($scope.stop) {
                 DEBUG.log('Bucket', data.Name, 'stopped');
                 $bl.removeClass('fa-spin');
             } else if (data.IsTruncated) {
                 DEBUG.log('Bucket', data.Name, 'truncated');
-                const s3 = new AWS.S3(AWS.config);
-                if (AWS.config.credentials && AWS.config.credentials.accessKeyId) {
-                    DEBUG.log('Make S3 authenticated call to listObjects');
-                    s3.listObjects(params, $scope.listobjectscb);
-                } else {
-                    DEBUG.log('Make S3 unauthenticated call to listObjects');
-                    s3.makeUnauthenticatedRequest('listObjects', params, $scope.listobjectscb);
-                }
+                const s3 = awsState.s3();
+                DEBUG.log('Make S3 listObjects call (auth=', !awsState.isAnonymous(), ')');
+                sendCb(s3, new S3.ListObjectsCommand(params), $scope.listobjectscb);
             } else {
                 DEBUG.log('Bucket', data.Name, 'listing complete');
                 $bl.removeClass('fa-spin');
@@ -612,21 +718,13 @@ function ViewController($scope, SharedService) {
             $tb.DataTable().column(s3ExplorerColumns.folder).visible(!Delimiter);
         }
 
-        const s3 = new AWS.S3(AWS.config);
+        const s3 = awsState.s3();
         const params = {
             Bucket, Prefix, Delimiter, Marker,
         };
 
-        // DEBUG.log("AWS.config:", JSON.stringify(AWS.config));
-
-        // Now make S3 listObjects call(s)
-        if (AWS.config.credentials && AWS.config.credentials.accessKeyId) {
-            DEBUG.log('Make S3 authenticated call to listObjects, params:', params);
-            s3.listObjects(params, $scope.listobjectscb);
-        } else {
-            DEBUG.log('Make S3 unauthenticated call to listObjects, params:', params);
-            s3.makeUnauthenticatedRequest('listObjects', params, $scope.listobjectscb);
-        }
+        DEBUG.log('Make S3 listObjects call (auth=', !awsState.isAnonymous(), '), params:', params);
+        sendCb(s3, new S3.ListObjectsCommand(params), $scope.listobjectscb);
     };
 
     this.isfolder = path => path.endsWith('/');
@@ -804,21 +902,21 @@ function AddFolderController($scope, SharedService) {
         const folder = `${stripLeadTrailSlash(vpef)}/`;
         DEBUG.log('Calculated folder:', folder);
 
-        const s3 = new AWS.S3(AWS.config);
+        const s3 = awsState.s3();
         const params = { Bucket: $scope.add_folder.bucket, Key: folder };
 
         DEBUG.log('Invoke headObject:', params);
 
         // Test if an object with this key already exists
-        s3.headObject(params, (err1, _data1) => {
-            if (err1 && err1.code === 'NotFound') {
+        sendCb(s3, new S3.HeadObjectCommand(params), (err1, _data1) => {
+            if (err1 && (err1.code === 'NotFound' || err1.name === 'NotFound' || err1.statusCode === 404)) {
                 DEBUG.log('Invoke putObject:', params);
 
                 // Create a zero-sized object to simulate a folder
-                s3.putObject(params, (err2, _data2) => {
+                sendCb(s3, new S3.PutObjectCommand(params), (err2, _data2) => {
                     if (err2) {
                         DEBUG.log('putObject error:', err2);
-                        bootbox.alert('Error creating folder:', err2);
+                        bootbox.alert(`Error creating folder: ${err2.message || err2.code}`);
                     } else {
                         SharedService.addFolder(params.Bucket, params.Key);
                         $('#AddFolderModal').modal('hide');
@@ -826,9 +924,9 @@ function AddFolderController($scope, SharedService) {
                     }
                 });
             } else if (err1) {
-                bootbox.alert('Error checking existence of folder:', err1);
+                bootbox.alert(`Error checking existence of folder: ${err1.message || err1.code}`);
             } else {
-                bootbox.alert('Error: folder or object already exists at', params.Key);
+                bootbox.alert(`Error: folder or object already exists at ${params.Key}`);
             }
         });
     };
@@ -861,9 +959,9 @@ function InfoController($scope) {
         $scope.info.policy = null;
         DEBUG.log('call getBucketPolicy:', Bucket);
 
-        new AWS.S3(AWS.config).getBucketPolicy(params, (err, data) => {
+        sendCb(awsState.s3(), new S3.GetBucketPolicyCommand(params), (err, data) => {
             let text;
-            if (err && err.code === 'NoSuchBucketPolicy') {
+            if (err && (err.code === 'NoSuchBucketPolicy' || err.name === 'NoSuchBucketPolicy')) {
                 DEBUG.log(err);
                 text = 'No bucket policy.';
             } else if (err) {
@@ -884,9 +982,9 @@ function InfoController($scope) {
         $scope.info.cors = null;
         DEBUG.log('call getBucketCors:', Bucket);
 
-        new AWS.S3(AWS.config).getBucketCors(params, (err, data) => {
+        sendCb(awsState.s3(), new S3.GetBucketCorsCommand(params), (err, data) => {
             let text;
-            if (err && err.code === 'NoSuchCORSConfiguration') {
+            if (err && (err.code === 'NoSuchCORSConfiguration' || err.name === 'NoSuchCORSConfiguration')) {
                 DEBUG.log(err);
                 text = 'This bucket has no CORS configuration.';
             } else if (err) {
@@ -1000,12 +1098,12 @@ function UploadController($scope, SharedService) {
                 `<div class="progress"><span id="upload-td-progress-${ii}" class="progress-bar" data-percent="0">0%</span></div>`,
             );
 
-            const s3 = new AWS.S3(AWS.config);
+            const s3 = awsState.s3();
             const params = {
                 Body: file.file, Bucket, Key: (prefix || '') + (file.file.fullPath ? file.file.fullPath : file.file.name), ContentType: file.file.type,
             };
 
-            const upl = s3.upload(params);
+            const upl = new LibStorage.Upload({ client: s3, params });
             $scope.$apply(() => {
                 $scope.upload.uploads.push(upl);
             });
@@ -1035,16 +1133,18 @@ function UploadController($scope, SharedService) {
                 if (err) {
                     // AccessDenied is a normal consequence of lack of permission
                     // and we do not treat this as completely unexpected
-                    if (err.code === 'AccessDenied') {
+                    if (err.code === 'AccessDenied' || err.name === 'AccessDenied') {
                         $(`#upload-td-${ii}`).html('<span class="uploaderror">Access Denied</span>');
-                    } else if (err.code === 'RequestAbortedError') {
+                    } else if (err.code === 'RequestAbortedError'
+                        || err.name === 'RequestAbortedError'
+                        || err.name === 'AbortError') {
                         DEBUG.log('Abort upload:', file);
                         funccancelled(file);
                         $btnUpload.hide();
                         $btnCancel.text('Close');
                     } else {
                         DEBUG.log(JSON.stringify(err));
-                        $(`#upload-td-${ii}`).html(`<span class="uploaderror">Failed:&nbsp${err.code}</span>`);
+                        $(`#upload-td-${ii}`).html(`<span class="uploaderror">Failed:&nbsp${err.code || err.name}</span>`);
                         SharedService.showError(params, err);
                     }
                 } else {
@@ -1069,7 +1169,11 @@ function UploadController($scope, SharedService) {
             };
 
             // Kick off the upload and report progress
-            upl.on('httpUploadProgress', funcprogress).send(funcsend);
+            upl.on('httpUploadProgress', funcprogress);
+            upl.done().then(
+                (data) => funcsend(null, data),
+                (err) => funcsend(normalizeAwsError(err), null),
+            );
         });
     };
 
@@ -1292,27 +1396,31 @@ function TrashController($scope, SharedService) {
             $scope.trash.button = 'Listing...';
         });
 
-        const s3 = new AWS.S3(AWS.config);
+        const s3 = awsState.s3();
         const delimiter = SharedService.getSettings().delimiter;
 
-        // Helper: exponential backoff wrapper for any S3 call
-        async function s3CallWithRetry(method, params, maxRetries = 5) {
+        // Helper: exponential backoff wrapper for any S3 command
+        async function s3CallWithRetry(CommandCtor, params, maxRetries = 5) {
             for (let attempt = 0; attempt <= maxRetries; attempt++) {
                 try {
-                    return await s3[method](params).promise();
-                } catch (err) {
+                    return await s3.send(new CommandCtor(params));
+                } catch (rawErr) {
+                    const err = normalizeAwsError(rawErr);
+                    const code = err.code || err.name;
+                    const status = err.statusCode || (err.$metadata && err.$metadata.httpStatusCode);
                     const retryable = err.retryable
-                        || err.code === 'SlowDown'
-                        || err.code === 'Throttling'
-                        || err.code === 'ServiceUnavailable'
-                        || err.statusCode === 503
-                        || err.statusCode === 429;
+                        || code === 'SlowDown'
+                        || code === 'Throttling'
+                        || code === 'ThrottlingException'
+                        || code === 'ServiceUnavailable'
+                        || status === 503
+                        || status === 429;
 
                     if (retryable && attempt < maxRetries) {
                         // Exponential backoff: 1s, 2s, 4s, 8s, 16s + jitter
                         const baseDelay = Math.pow(2, attempt) * 1000;
                         const jitter = Math.random() * 1000;
-                        DEBUG.log(`Throttled (${err.code}), retry ${attempt + 1} in ${Math.round(baseDelay + jitter)}ms`);
+                        DEBUG.log(`Throttled (${code}), retry ${attempt + 1} in ${Math.round(baseDelay + jitter)}ms`);
                         await new Promise(r => setTimeout(r, baseDelay + jitter));
                     } else {
                         throw err;
@@ -1334,7 +1442,7 @@ function TrashController($scope, SharedService) {
             do {
                 // --- LIST one page ---
                 const listParams = { Bucket, Prefix, MaxKeys: BATCH_SIZE, ContinuationToken };
-                const data = await s3CallWithRetry('listObjectsV2', listParams);
+                const data = await s3CallWithRetry(S3.ListObjectsV2Command, listParams);
 
                 const keys = [];
                 if (data.Contents) {
@@ -1357,7 +1465,7 @@ function TrashController($scope, SharedService) {
                         Quiet: true,
                     },
                 };
-                const result = await s3CallWithRetry('deleteObjects', deleteParams);
+                const result = await s3CallWithRetry(S3.DeleteObjectsCommand, deleteParams);
 
                 let batchErrors = 0;
                 if (result.Errors && result.Errors.length > 0) {
@@ -1387,7 +1495,7 @@ function TrashController($scope, SharedService) {
                     Quiet: true,
                 },
             };
-            const result = await s3CallWithRetry('deleteObjects', deleteParams);
+            const result = await s3CallWithRetry(S3.DeleteObjectsCommand, deleteParams);
 
             let batchErrors = 0;
             if (result.Errors && result.Errors.length > 0) {
@@ -1574,9 +1682,9 @@ angular.module('aws-js-s3-explorer', [])
 $(document).ready(() => {
     DEBUG.log('Version jQuery', $.fn.jquery);
 
-    // Default AWS region and v4 signature
-    AWS.config.update({ region: '' });
-    AWS.config.update({ signatureVersion: 'v4' });
+    // v3 has no global config; the awsState wrapper above owns the active
+    // region/credentials. Default region kicks in when the user opens
+    // Settings without picking one (mapped to us-east-1 inside awsState).
 
     // Show navbuttons
     $('#navbuttons').removeClass('hidden');

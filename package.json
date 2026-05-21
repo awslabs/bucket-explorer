@@ -5,13 +5,22 @@
   "main": "explorer.js",
   "scripts": {
     "lint": "eslint explorer.js",
+    "build": "node build.mjs",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
+  "dependencies": {
+    "@aws-sdk/client-iam": "3.687.0",
+    "@aws-sdk/client-s3": "3.687.0",
+    "@aws-sdk/client-sts": "3.687.0",
+    "@aws-sdk/lib-storage": "3.687.0",
+    "@aws-sdk/s3-request-presigner": "3.687.0"
+  },
   "devDependencies": {
     "@eslint/js": "^9.39.3",
+    "esbuild": "0.24.0",
     "eslint": "^9.39.3",
     "globals": "^17.4.0"
   }

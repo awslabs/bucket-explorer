@@ -10,7 +10,7 @@ export default [
             sourceType: "script",
             globals: {
                 ...globals.browser,
-                AWS: "readonly",
+                AwsSdk: "readonly",
                 bootbox: "readonly",
                 moment: "readonly",
                 $: "readonly",
