@@ -1,7 +1,7 @@
 {
-  "_comment": "Copy this file to config.json (gitignored) to enable the 'Sign in with AWS Identity Center' option in the Settings modal. With config.json absent, the explorer behaves exactly as it did before -- public buckets, raw IAM keys, and temporary credentials still work.",
+  "_comment": "Copy this file to config.json (gitignored) to enable the 'Sign in with OIDC' option in the Settings modal. With config.json absent, the explorer behaves exactly as it did before -- public buckets, raw IAM keys, and temporary credentials still work.",
   "idp": {
-    "_comment": "OAuth 2.0 / OIDC endpoints of the identity provider. For AWS IAM Identity Center this is your customer-managed application's authorize/token URLs and client_id. PKCE is required; no client secret is used.",
+    "_comment": "OAuth 2.0 / OIDC endpoints of the identity provider. Any OIDC provider that supports Authorization Code + PKCE for public clients works (Cognito User Pools, Auth0, Okta, Microsoft Entra ID, Google, Keycloak, etc.). PKCE is required; no client secret is used. Note: AWS IAM Identity Center is not a generic OIDC provider for third-party SPAs -- see the README for working architectures when Identity Center is involved.",
     "authorizeUrl": "https://YOUR-IDP/oauth2/authorize",
     "tokenUrl": "https://YOUR-IDP/oauth2/token",
     "clientId": "YOUR-CLIENT-ID",
