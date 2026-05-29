@@ -304,6 +304,30 @@ function SharedService($rootScope) {
         }
     };
 
+    // Wipe all session state: clear credentials in awsState, drop the active
+    // bucket and prefix, and broadcast a sign-out so listeners can clear the
+    // table. The Settings modal is re-opened so the user is visibly back to
+    // an unauthenticated starting state. Used by the OIDC "Sign out" button
+    // in SettingsController.
+    //
+    // Note: we deliberately do NOT touch `this.skew` here. Pre-existing code
+    // in this service uses `this.X` inside arrow functions, which binds to
+    // the enclosing scope, not to `shared`. As a result `this.skew` has been
+    // effectively unreachable from outside this function -- the clock-skew
+    // correction in changeSettings has never actually run for that reason.
+    // Resetting `this.skew = true` here would resurrect that broken branch
+    // and cause `this.correctClockSkew is not a function` on the next
+    // sign-in. Fixing the latent bug is out of scope for this branch.
+    shared.signOut = () => {
+        DEBUG.log('SharedService::signOut');
+        awsState.update({ region: 'us-east-1', credentials: null });
+        this.settings = null;
+        this.viewprefix = null;
+        $.fn.dataTableExt.afnFiltering.length = 0;
+        $rootScope.$broadcast('broadcastSignOut');
+        $('#SettingsModal').modal({ keyboard: true, backdrop: 'static' });
+    };
+
     shared.changeViewPrefix = (prefix) => {
         DEBUG.log('SharedService::changeViewPrefix');
 
@@ -485,6 +509,17 @@ function ViewController($scope, SharedService) {
         $scope.$apply(() => {
             $scope.refresh();
         });
+    });
+
+    $scope.$on('broadcastSignOut', () => {
+        DEBUG.log('ViewController', 'broadcast sign out');
+        // Already inside Angular's digest because the broadcast originates
+        // from a synchronous click handler; no $apply here.
+        $scope.view = {
+            bucket: null, prefix: null, settings: null, objectCount: 0, keys_selected: [],
+        };
+        $tb.DataTable().clear().draw();
+        $('#breadcrumb li').remove();
     });
 
     $scope.renderObject = (data, _type, full) => {
@@ -1019,6 +1054,111 @@ function SettingsController($scope, SharedService) {
     $scope.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
     $scope.settings.stscred = null;
 
+    // OIDC state. settings.oidcEnabled is what the modal checks to decide
+    // whether to show the "Sign in with AWS Identity Center" option, and is
+    // wired up to the presence of /config.json. The $scope.oidc bag holds the
+    // transient state of the in-progress sign-in flow.
+    $scope.settings.oidcEnabled = false;
+    $scope.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
+
+    let oidcConfig = null;
+    fetch('config.json', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((cfg) => {
+            if (!cfg || !cfg.idp || !cfg.aws) return;
+            oidcConfig = cfg;
+            $scope.$apply(() => { $scope.settings.oidcEnabled = true; });
+            DEBUG.log('OIDC config loaded:', { idp: cfg.idp, aws: { region: cfg.aws.region, roleArn: cfg.aws.roleArn } });
+        })
+        .catch((err) => {
+            DEBUG.log('OIDC config not loaded (this is fine if OIDC is not configured):', err.message);
+        });
+
+    $scope.signInWithAWS = async () => {
+        if (!oidcConfig) {
+            $scope.oidc.error = 'OIDC is not configured (config.json missing).';
+            return;
+        }
+        // Synchronous reset: we're called from inside an ng-click digest,
+        // so no $apply here.
+        $scope.oidc = { busy: true, signedIn: false, error: null, expiresAt: null };
+
+        try {
+            // 1. PKCE + popup against the configured OIDC IdP.
+            const tokens = await window.OidcClient.signInPopup({
+                authorizeUrl: oidcConfig.idp.authorizeUrl,
+                tokenUrl: oidcConfig.idp.tokenUrl,
+                clientId: oidcConfig.idp.clientId,
+                redirectUri: `${window.location.origin}${window.location.pathname.replace(/[^/]*$/, '')}callback.html`,
+                scope: oidcConfig.idp.scope || 'openid',
+            });
+
+            // 2. Exchange the ID token for short-lived AWS credentials via STS.
+            //    AssumeRoleWithWebIdentity is unsigned and CORS-friendly so it
+            //    is safe to call directly from a browser.
+            const stsClient = new STS.STSClient({ region: oidcConfig.aws.region });
+            const sessionName = (tokens.idToken.claims.sub || `s3-explorer-${Date.now()}`).slice(0, 64);
+            const out = await stsClient.send(new STS.AssumeRoleWithWebIdentityCommand({
+                RoleArn: oidcConfig.aws.roleArn,
+                RoleSessionName: sessionName,
+                WebIdentityToken: tokens.idToken.raw,
+                DurationSeconds: oidcConfig.aws.durationSeconds || 3600,
+            }));
+
+            // 3. Populate the modal credential fields. We piggyback on the
+            //    existing 'temp' code path so the rest of the explorer
+            //    (awsState wiring, list/upload/delete plumbing) is untouched.
+            $scope.$apply(() => {
+                $scope.settings.cred.accessKeyId = out.Credentials.AccessKeyId;
+                $scope.settings.cred.secretAccessKey = out.Credentials.SecretAccessKey;
+                $scope.settings.cred.sessionToken = out.Credentials.SessionToken;
+                $scope.settings.region = oidcConfig.aws.region;
+                $scope.oidc.signedIn = true;
+                $scope.oidc.busy = false;
+                $scope.oidc.expiresAt = out.Credentials.Expiration && out.Credentials.Expiration.toISOString
+                    ? out.Credentials.Expiration.toISOString()
+                    : String(out.Credentials.Expiration);
+            });
+            // Stash the raw ID token so a later "Sign out" can clear it from
+            // memory. Tokens are deliberately *not* persisted anywhere.
+            $scope.oidc._idToken = tokens.idToken.raw;
+        } catch (err) {
+            const ne = normalizeAwsError(err);
+            DEBUG.log('signInWithAWS error:', ne);
+            $scope.$apply(() => {
+                $scope.oidc = { busy: false, signedIn: false, error: ne.message || String(ne), expiresAt: null };
+            });
+        }
+    };
+
+    $scope.signOut = () => {
+        DEBUG.log('OIDC sign out');
+        // Clear the modal's local state and reset to a fresh, unauthenticated
+        // starting position. SharedService.signOut wipes awsState, the active
+        // bucket, and the table, then re-opens this modal.
+        $scope.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
+        $scope.settings.auth = 'anon';
+        $scope.settings.bucket = '';
+        $scope.settings.entered_bucket = '';
+        $scope.settings.selected_bucket = '';
+        $scope.settings.buckets = [];
+        $scope.settings.bucketlistTouched = false;
+        $scope.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
+        SharedService.signOut();
+    };
+
+    // Track when the user has interacted with the saved-buckets dropdown.
+    // We only show the free-form bucket text field when the user has
+    // explicitly chosen "Other ..." -- otherwise the modal would always
+    // show two bucket fields side by side, which is confusing.
+    $scope.onBucketSelectChange = () => {
+        $scope.settings.bucketlistTouched = true;
+        if ($scope.settings.selected_bucket !== '') {
+            // User picked a saved bucket; clear any leftover free-form text.
+            $scope.settings.entered_bucket = '';
+        }
+    };
+
     // TODO: at present the Settings dialog closes after credentials have been supplied
     // even if the subsequent AWS calls fail with networking or permissions errors. It
     // would be better for the Settings dialog to synchronously make the necessary API
@@ -1039,12 +1179,23 @@ function SettingsController($scope, SharedService) {
             }
         }
 
+        // Sync the dropdown selection to the active bucket so reopening
+        // Settings shows the current bucket as selected (rather than the
+        // implicit "Other ..." default with an empty string value).
+        $scope.settings.selected_bucket = $scope.settings.bucket;
+        $scope.settings.entered_bucket = '';
+        $scope.settings.bucketlistTouched = false;
+
         // If anonymous usage then create empty set of credentials
         if ($scope.settings.auth === 'anon') {
             $scope.settings.cred = { accessKeyId: null, secretAccessKey: null };
         }
 
-        SharedService.changeSettings($scope.settings);
+        // OIDC creds are short-lived STS creds. They flow through the same
+        // path as the existing 'temp' option, so downstream code (awsState,
+        // signing, retries) needs no special-casing.
+        const effectiveAuth = ($scope.settings.auth === 'oidc') ? 'temp' : $scope.settings.auth;
+        SharedService.changeSettings(Object.assign({}, $scope.settings, { auth: effectiveAuth }));
     };
 }
 

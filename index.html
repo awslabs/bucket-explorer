@@ -66,7 +66,7 @@ permissions and limitations under the License.
                                                 <option value="eu-west-3">EU (Paris)</option>
                                                 <option value="eu-north-1">EU (Stockholm)</option>
                                                 <option value="sa-east-1">South America (São Paulo)</option>
-                                                <option value="">US East (N. Virginia)</option>
+                                                <option value="us-east-1">US East (N. Virginia)</option>
                                                 <option value="us-east-2">US East (Ohio)</option>
                                                 <option value="us-west-1">US West (N. California)</option>
                                                 <option value="us-west-2">US West (Oregon)</option>
@@ -74,13 +74,13 @@ permissions and limitations under the License.
                                         </div>
                                         <div class="input-group bottom-marg-10" ng-show="settings.buckets.length">
                                             <span class="input-group-addon">Bucket</span>
-                                            <select name="bucketlist" class="form-control" ng-model="settings.selected_bucket" placeholder="bucket" ng-required="buckets.length">
+                                            <select name="bucketlist" class="form-control" ng-model="settings.selected_bucket" placeholder="bucket" ng-required="buckets.length" ng-change="onBucketSelectChange()">
                                                 <!-- <option value="" disabled selected>Select a bucket ...</option> -->
                                                 <option ng-repeat="bucket in settings.buckets" value="{{bucket}}">{{bucket}}</option>
                                                 <option value="">Other ...</option>
                                             </select>
                                         </div>
-                                        <div class="input-group bottom-marg-10" ng-hide="settings.buckets.length && settings.selected_bucket!=''">
+                                        <div class="input-group bottom-marg-10" ng-show="!settings.buckets.length || (settings.buckets.length && settings.selected_bucket==='' && settings.bucketlistTouched)">
                                             <span class="input-group-addon">Bucket</span>
                                             <input name="bucket" ng-model="settings.entered_bucket" type="text" class="form-control" placeholder="bucket" ng-required="!buckets.length"/>
                                         </div>
@@ -91,20 +91,34 @@ permissions and limitations under the License.
                                                 <option value="anon">Public Bucket (no authentication needed)</option>
                                                 <option value="auth">Private Bucket (I have AWS credentials)</option>
                                                 <option value="temp">Private Bucket (I have temporary AWS credentials)</option>
+                                                <option value="oidc" ng-show="settings.oidcEnabled">Private Bucket (Sign in with OIDC)</option>
                                             </select>
                                         </div>
                                         <p ng-hide="settings.auth=='anon'"><b>Credentials</b>: this web page uses the <a href="http://aws.amazon.com/sdk-for-browser/" target="_blank" rel="noopener noreferrer">AWS SDK for JavaScript in the Browser</a>. Your AWS credentials are kept in memory and used by the SDK for authentication. Your secret access key is used to sign API requests but it is <b>not</b> sent to the S3 service.</p>
+                                        <div class="input-group bottom-marg-10" ng-show="settings.auth=='oidc'">
+                                            <span class="input-group-addon">Sign-in</span>
+                                            <div class="form-control" style="height: auto; padding: 6px;">
+                                                <button type="button" class="btn btn-primary btn-sm" ng-click="signInWithAWS()" ng-disabled="oidc.busy">
+                                                    <i class="fa fa-sign-in-alt"></i>&nbsp;<span ng-show="!oidc.busy && !oidc.signedIn">Fetch credentials</span><span ng-show="oidc.busy">Signing in...</span><span ng-show="oidc.signedIn && !oidc.busy">Re-fetch credentials</span>
+                                                </button>
+                                                <button type="button" class="btn btn-default btn-sm" ng-click="signOut()" ng-show="oidc.signedIn && !oidc.busy">
+                                                    <i class="fa fa-sign-out-alt"></i>&nbsp;Sign out
+                                                </button>
+                                                <span ng-show="oidc.error" class="text-danger">&nbsp;{{oidc.error}}</span>
+                                                <span ng-show="oidc.expiresAt && !oidc.error" class="text-muted">&nbsp;Expires {{oidc.expiresAt}}</span>
+                                            </div>
+                                        </div>
                                         <div class="input-group bottom-marg-10" ng-hide="settings.auth=='anon'">
                                             <span class="input-group-addon">Access Key ID</span>
-                                            <input name="accesskey" type="text" ng-model="settings.cred.accessKeyId" class="form-control" ng-disabled="settings.auth=='anon'" placeholder="access key id" required/>
+                                            <input name="accesskey" type="text" ng-model="settings.cred.accessKeyId" class="form-control" ng-disabled="settings.auth=='anon' || settings.auth=='oidc'" placeholder="access key id" required/>
                                         </div>
                                         <div class="input-group bottom-marg-10" ng-hide="settings.auth=='anon'">
                                             <span class="input-group-addon">Secret Access Key</span>
-                                            <input name="secretkey" type="password" ng-model="settings.cred.secretAccessKey" class="form-control" ng-disabled="settings.auth=='anon'" placeholder="secret access key" required/>
+                                            <input name="secretkey" type="password" ng-model="settings.cred.secretAccessKey" class="form-control" ng-disabled="settings.auth=='anon' || settings.auth=='oidc'" placeholder="secret access key" required/>
                                         </div>
-                                        <div class="input-group bottom-marg-10" ng-show="settings.auth=='temp'">
+                                        <div class="input-group bottom-marg-10" ng-show="settings.auth=='temp' || settings.auth=='oidc'">
                                             <span class="input-group-addon">Session Token</span>
-                                            <input name="token" type="text" ng-model="settings.cred.sessionToken" class="form-control" ng-disabled="settings.auth!='temp'" placeholder="session token" required/>
+                                            <input name="token" type="text" ng-model="settings.cred.sessionToken" class="form-control" ng-disabled="settings.auth=='oidc'" placeholder="session token" required/>
                                         </div>
                                         <div class="input-group bottom-marg-10" ng-show="settings.auth=='auth'">
                                             <span class="input-group-addon">Multi-Factor</span>
@@ -534,6 +548,7 @@ Please see the project <a target="_blank" href="https://github.com/awslabs/aws-j
 <script src="https://cdnjs.cloudflare.com/ajax/libs/angular.js/1.8.3/angular.min.js" integrity="sha512-KZmyTq3PLx9EZl0RHShHQuXtrvdJ+m35tuOiwlcZfs/rE7NZv29ygNA8SFCkMXTnYZQK2OX0Gm2qKGfvWEtRXA==" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/bootbox.js/4.4.0/bootbox.min.js" integrity="sha512-8NOmlkzoskIBni4iy5onHC57Mndt17mZgWkYJvxe5jwBJu3spYIRSjTkYJ9OLNS9Min+bsSqbDfGaoejWxyFiw==" crossorigin="anonymous"></script>
 <script src="vendor/aws-sdk-bundle.js"></script>
+<script src="oidc-client.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.29.4/moment.min.js" integrity="sha512-+H4iLjY3JsKiF2V6N366in5IQHj2uEsGV7Pp/GRcm0fn76aPAk5V8xB6n8fQhhSonTqTXs/klFz4D0GIn6Br9g==" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/datatables/1.10.21/js/jquery.dataTables.min.js" integrity="sha512-BkpSL20WETFylMrcirBahHfSnY++H2O1W+UnEEO4yNIl+jI2+zowyoGJpbtk6bx97fBXf++WJHSSK2MV4ghPcg==" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/datatables/1.10.21/js/dataTables.bootstrap.min.js" integrity="sha512-F0E+jKGaUC90odiinxkfeS3zm9uUT1/lpusNtgXboaMdA3QFMUez0pBmAeXGXtGxoGZg3bLmrkSkbK1quua4/Q==" crossorigin="anonymous"></script>

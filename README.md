@@ -275,3 +275,75 @@ If you choose to explore a private S3 bucket then you will need to supply AWS cr
 * IAM credentials: access key ID and secret access key
 * IAM credentials with MFA: access key ID, secret access key, and authentication code from an MFA device
 * STS credentials: access key ID, secret access key, and session token
+
+## Sign in with an OIDC provider
+
+When the explorer is hosted centrally (rather than run on your laptop), you can let users authenticate with any OIDC identity provider that supports OAuth 2.0 Authorization Code + PKCE for public clients -- AWS Cognito User Pools, Auth0, Okta, Microsoft Entra ID, Google, Keycloak, and so on. The flow is:
+
+1. User picks **Private Bucket (Sign in with OIDC)** in Settings.
+2. They click **Fetch credentials**. A popup opens to the IdP login page.
+3. After they authenticate, the popup closes and the explorer calls `sts:AssumeRoleWithWebIdentity` with the returned ID token.
+4. The Access Key, Secret Access Key, and Session Token fields are populated automatically.
+5. The user reviews the values and clicks **Query S3** to start browsing.
+
+Tokens stay in memory only. There is no `localStorage`, no `credential_process`, no backend.
+
+### Enabling the option
+
+Drop a `config.json` next to `index.html` (a `config.example.json` is included in this repo). Without `config.json`, the OIDC option is hidden and the explorer behaves exactly as before.
+
+```json
+{
+  "idp": {
+    "authorizeUrl": "https://YOUR-IDP/oauth2/authorize",
+    "tokenUrl": "https://YOUR-IDP/oauth2/token",
+    "clientId": "YOUR-CLIENT-ID",
+    "scope": "openid"
+  },
+  "aws": {
+    "region": "us-east-1",
+    "roleArn": "arn:aws:iam::111122223333:role/S3BrowserUser",
+    "durationSeconds": 3600
+  }
+}
+```
+
+The deployer fills this in once. PKCE removes the need for a client secret -- nothing in `config.json` is sensitive.
+
+### IAM role trust policy
+
+The role that the explorer assumes needs a trust policy that points at your IdP and pins the audience claim. A minimum example:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "Federated": "arn:aws:iam::111122223333:oidc-provider/<idp-issuer-host>" },
+    "Action": "sts:AssumeRoleWithWebIdentity",
+    "Condition": {
+      "StringEquals": {
+        "<idp-issuer-host>:aud": "<oidc-client-id>"
+      }
+    }
+  }]
+}
+```
+
+You will typically also want a `StringLike` on `<idp-issuer-host>:sub` to restrict assumption to specific users or groups. The role's permissions policy is whatever the explorer should be allowed to do on the bucket.
+
+### IAM Identity Center notes
+
+If your goal is "users authenticate via AWS IAM Identity Center," that requires more than configuring the explorer. Identity Center does **not** expose itself as a generic OIDC provider that a third-party SPA can register against. Its OAuth 2.0 application path is for Trusted Identity Propagation (TIP) into AWS analytics services and does not yield STS credentials a browser can use directly.
+
+Practical options when Identity Center is involved:
+
+* **The customer's IdP behind Identity Center is a real OIDC provider** (Auth0, Okta, EntraID, Cognito, etc.). Point the explorer at that IdP directly with `config.json`. Identity Center keeps doing AWS account access for the SSO portal; it is not in the explorer's auth path. Same login experience for users.
+* **Identity Center is the only IdP and you want it visible to users**. Federate a Cognito User Pool to Identity Center via SAML, then point the explorer at the User Pool. Cognito is invisible to the user; they see Identity Center's login page.
+* **Identity Center is the only IdP and you cannot introduce Cognito**. The remaining option is a SAML-based rewrite of the explorer's auth layer (`AssumeRoleWithSAML` instead of `AssumeRoleWithWebIdentity`). Not currently implemented in this branch.
+
+### What the explorer does not do (yet)
+
+* No silent refresh of expiring credentials. When the session expires, the user clicks **Fetch credentials** again.
+* No multi-account or multi-role selection. One role per deployment.
+* No backend service. Everything is browser-only.

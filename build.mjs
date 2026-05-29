@@ -1,9 +1,10 @@
 // Bundles the AWS SDK v3 surface used by the explorer into a single browser
-// script that exposes a global `AwsSdk` namespace, then assembles the four
-// runtime files (index.html, explorer.css, explorer.js, vendor/aws-sdk-bundle.js)
+// script that exposes a global `AwsSdk` namespace, then assembles the
+// runtime files (index.html, explorer.css, explorer.js, callback.html,
+// oidc-client.js, optional config.json, and vendor/aws-sdk-bundle.js)
 // into a clean `dist/` directory ready for deployment to S3.
 import { build } from "esbuild";
-import { copyFile, mkdir, rm, stat } from "node:fs/promises";
+import { access, copyFile, mkdir, rm, stat } from "node:fs/promises";
 
 await mkdir("vendor", { recursive: true });
 
@@ -35,15 +36,27 @@ console.log(`Built ${bundlePath} (${(size / 1024).toFixed(1)} KB)`);
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist/vendor", { recursive: true });
 
-const runtimeFiles = [
+const requiredFiles = [
     ["index.html", "dist/index.html"],
     ["explorer.css", "dist/explorer.css"],
     ["explorer.js", "dist/explorer.js"],
+    ["oidc-client.js", "dist/oidc-client.js"],
+    ["callback.html", "dist/callback.html"],
     [bundlePath, "dist/vendor/aws-sdk-bundle.js"],
 ];
 
-for (const [src, dest] of runtimeFiles) {
+for (const [src, dest] of requiredFiles) {
     await copyFile(src, dest);
 }
 
-console.log(`Wrote dist/ (${runtimeFiles.length} files): upload these to your S3 bucket.`);
+// config.json is optional; when present it enables the Sign-in-with-AWS
+// option. Deployers ship their own; we never commit one.
+try {
+    await access("config.json");
+    await copyFile("config.json", "dist/config.json");
+    console.log("Included config.json (OIDC will be enabled).");
+} catch {
+    console.log("No config.json present (OIDC will be disabled in dist).");
+}
+
+console.log(`Wrote dist/ (${requiredFiles.length} required files): upload these to your S3 bucket.`);
