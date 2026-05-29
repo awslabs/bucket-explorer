@@ -5,8 +5,13 @@ SPDX-License-Identifier: Apache-2.0
 
 OIDC popup landing page. Receives ?code=...&state=... (or ?error=...) from
 the IdP, posts the result back to the opener window, and closes itself.
-The main page (oidc-client.js) listens for this postMessage to complete the
-sign-in.
+The main page (oidc-client.js) listens for this result via two channels:
+
+  1. BroadcastChannel('oidc-callback-<state>'), which works even when the
+     IdP set Cross-Origin-Opener-Policy on the popup (so window.opener is
+     null and postMessage is unavailable). Cognito's hosted login does this.
+  2. window.opener.postMessage, used as a fallback for IdPs that do not set
+     COOP.
 -->
 <html lang="en">
 <head>
@@ -33,24 +38,39 @@ sign-in.
                 : { type: 'oidc-callback', code: code, state: state };
 
             var msg = document.getElementById('msg');
+            var delivered = false;
+
+            // Channel 1: BroadcastChannel keyed by state. Survives COOP.
+            try {
+                if (typeof BroadcastChannel === 'function' && state) {
+                    var bc = new BroadcastChannel('oidc-callback-' + state);
+                    bc.postMessage(payload);
+                    // Give the browser a tick to flush the message before close.
+                    setTimeout(function () { try { bc.close(); } catch (e) {} }, 50);
+                    delivered = true;
+                }
+            } catch (e) { /* ignore, will fall through to postMessage */ }
+
+            // Channel 2: postMessage to opener. May be unavailable under COOP.
             try {
                 if (window.opener && !window.opener.closed) {
                     window.opener.postMessage(payload, window.location.origin);
-                    if (!error) {
-                        msg.className = 'ok';
-                        msg.textContent = 'Signed in. You can close this window.';
-                    } else {
-                        msg.className = 'err';
-                        msg.textContent = error + (errorDescription ? ': ' + errorDescription : '');
-                    }
-                    setTimeout(function () { window.close(); }, error ? 4000 : 200);
+                    delivered = true;
+                }
+            } catch (e) { /* opener may be cross-origin or closed */ }
+
+            if (delivered) {
+                if (!error) {
+                    msg.className = 'ok';
+                    msg.textContent = 'Signed in. You can close this window.';
                 } else {
                     msg.className = 'err';
-                    msg.textContent = 'No opener window found. You can close this tab.';
+                    msg.textContent = error + (errorDescription ? ': ' + errorDescription : '');
                 }
-            } catch (e) {
+                setTimeout(function () { window.close(); }, error ? 4000 : 200);
+            } else {
                 msg.className = 'err';
-                msg.textContent = 'Failed to notify opener: ' + e.message;
+                msg.textContent = 'Could not deliver sign-in result. You can close this tab.';
             }
         }());
     </script>

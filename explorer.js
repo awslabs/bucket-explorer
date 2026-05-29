@@ -304,6 +304,30 @@ function SharedService($rootScope) {
         }
     };
 
+    // Wipe all session state: clear credentials in awsState, drop the active
+    // bucket and prefix, and broadcast a sign-out so listeners can clear the
+    // table. The Settings modal is re-opened so the user is visibly back to
+    // an unauthenticated starting state. Used by the OIDC "Sign out" button
+    // in SettingsController.
+    //
+    // Note: we deliberately do NOT touch `this.skew` here. Pre-existing code
+    // in this service uses `this.X` inside arrow functions, which binds to
+    // the enclosing scope, not to `shared`. As a result `this.skew` has been
+    // effectively unreachable from outside this function -- the clock-skew
+    // correction in changeSettings has never actually run for that reason.
+    // Resetting `this.skew = true` here would resurrect that broken branch
+    // and cause `this.correctClockSkew is not a function` on the next
+    // sign-in. Fixing the latent bug is out of scope for this branch.
+    shared.signOut = () => {
+        DEBUG.log('SharedService::signOut');
+        awsState.update({ region: 'us-east-1', credentials: null });
+        this.settings = null;
+        this.viewprefix = null;
+        $.fn.dataTableExt.afnFiltering.length = 0;
+        $rootScope.$broadcast('broadcastSignOut');
+        $('#SettingsModal').modal({ keyboard: true, backdrop: 'static' });
+    };
+
     shared.changeViewPrefix = (prefix) => {
         DEBUG.log('SharedService::changeViewPrefix');
 
@@ -485,6 +509,17 @@ function ViewController($scope, SharedService) {
         $scope.$apply(() => {
             $scope.refresh();
         });
+    });
+
+    $scope.$on('broadcastSignOut', () => {
+        DEBUG.log('ViewController', 'broadcast sign out');
+        // Already inside Angular's digest because the broadcast originates
+        // from a synchronous click handler; no $apply here.
+        $scope.view = {
+            bucket: null, prefix: null, settings: null, objectCount: 0, keys_selected: [],
+        };
+        $tb.DataTable().clear().draw();
+        $('#breadcrumb li').remove();
     });
 
     $scope.renderObject = (data, _type, full) => {
@@ -1041,10 +1076,12 @@ function SettingsController($scope, SharedService) {
 
     $scope.signInWithAWS = async () => {
         if (!oidcConfig) {
-            $scope.$apply(() => { $scope.oidc.error = 'OIDC is not configured (config.json missing).'; });
+            $scope.oidc.error = 'OIDC is not configured (config.json missing).';
             return;
         }
-        $scope.$apply(() => { $scope.oidc = { busy: true, signedIn: false, error: null, expiresAt: null }; });
+        // Synchronous reset: we're called from inside an ng-click digest,
+        // so no $apply here.
+        $scope.oidc = { busy: true, signedIn: false, error: null, expiresAt: null };
 
         try {
             // 1. PKCE + popup against the configured OIDC IdP.
@@ -1096,8 +1133,30 @@ function SettingsController($scope, SharedService) {
 
     $scope.signOut = () => {
         DEBUG.log('OIDC sign out');
+        // Clear the modal's local state and reset to a fresh, unauthenticated
+        // starting position. SharedService.signOut wipes awsState, the active
+        // bucket, and the table, then re-opens this modal.
         $scope.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
+        $scope.settings.auth = 'anon';
+        $scope.settings.bucket = '';
+        $scope.settings.entered_bucket = '';
+        $scope.settings.selected_bucket = '';
+        $scope.settings.buckets = [];
+        $scope.settings.bucketlistTouched = false;
         $scope.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
+        SharedService.signOut();
+    };
+
+    // Track when the user has interacted with the saved-buckets dropdown.
+    // We only show the free-form bucket text field when the user has
+    // explicitly chosen "Other ..." -- otherwise the modal would always
+    // show two bucket fields side by side, which is confusing.
+    $scope.onBucketSelectChange = () => {
+        $scope.settings.bucketlistTouched = true;
+        if ($scope.settings.selected_bucket !== '') {
+            // User picked a saved bucket; clear any leftover free-form text.
+            $scope.settings.entered_bucket = '';
+        }
     };
 
     // TODO: at present the Settings dialog closes after credentials have been supplied
@@ -1119,6 +1178,13 @@ function SettingsController($scope, SharedService) {
                 $scope.settings.buckets = $scope.settings.buckets.sort();
             }
         }
+
+        // Sync the dropdown selection to the active bucket so reopening
+        // Settings shows the current bucket as selected (rather than the
+        // implicit "Other ..." default with an empty string value).
+        $scope.settings.selected_bucket = $scope.settings.bucket;
+        $scope.settings.entered_bucket = '';
+        $scope.settings.bucketlistTouched = false;
 
         // If anonymous usage then create empty set of credentials
         if ($scope.settings.auth === 'anon') {

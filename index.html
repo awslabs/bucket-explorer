@@ -66,7 +66,7 @@ permissions and limitations under the License.
                                                 <option value="eu-west-3">EU (Paris)</option>
                                                 <option value="eu-north-1">EU (Stockholm)</option>
                                                 <option value="sa-east-1">South America (São Paulo)</option>
-                                                <option value="">US East (N. Virginia)</option>
+                                                <option value="us-east-1">US East (N. Virginia)</option>
                                                 <option value="us-east-2">US East (Ohio)</option>
                                                 <option value="us-west-1">US West (N. California)</option>
                                                 <option value="us-west-2">US West (Oregon)</option>
@@ -74,13 +74,13 @@ permissions and limitations under the License.
                                         </div>
                                         <div class="input-group bottom-marg-10" ng-show="settings.buckets.length">
                                             <span class="input-group-addon">Bucket</span>
-                                            <select name="bucketlist" class="form-control" ng-model="settings.selected_bucket" placeholder="bucket" ng-required="buckets.length">
+                                            <select name="bucketlist" class="form-control" ng-model="settings.selected_bucket" placeholder="bucket" ng-required="buckets.length" ng-change="onBucketSelectChange()">
                                                 <!-- <option value="" disabled selected>Select a bucket ...</option> -->
                                                 <option ng-repeat="bucket in settings.buckets" value="{{bucket}}">{{bucket}}</option>
                                                 <option value="">Other ...</option>
                                             </select>
                                         </div>
-                                        <div class="input-group bottom-marg-10" ng-hide="settings.buckets.length && settings.selected_bucket!=''">
+                                        <div class="input-group bottom-marg-10" ng-show="!settings.buckets.length || (settings.buckets.length && settings.selected_bucket==='' && settings.bucketlistTouched)">
                                             <span class="input-group-addon">Bucket</span>
                                             <input name="bucket" ng-model="settings.entered_bucket" type="text" class="form-control" placeholder="bucket" ng-required="!buckets.length"/>
                                         </div>
@@ -118,7 +118,7 @@ permissions and limitations under the License.
                                         </div>
                                         <div class="input-group bottom-marg-10" ng-show="settings.auth=='temp' || settings.auth=='oidc'">
                                             <span class="input-group-addon">Session Token</span>
-                                            <input name="token" type="text" ng-model="settings.cred.sessionToken" class="form-control" ng-disabled="settings.auth!='temp' && settings.auth!='oidc'" placeholder="session token" required/>
+                                            <input name="token" type="text" ng-model="settings.cred.sessionToken" class="form-control" ng-disabled="settings.auth=='oidc'" placeholder="session token" required/>
                                         </div>
                                         <div class="input-group bottom-marg-10" ng-show="settings.auth=='auth'">
                                             <span class="input-group-addon">Multi-Factor</span>

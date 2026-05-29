@@ -52,34 +52,60 @@
     }
 
     // Open a popup window, wait until either:
-    // - it postMessages an oidc-callback to us (success), or
-    // - it closes without posting (user cancelled).
-    async function awaitPopupResult(popup) {
+    // - it broadcasts an oidc-callback to us (success), or
+    // - we time out after several minutes.
+    //
+    // Note: we deliberately do NOT poll popup.closed. Modern IdPs (including
+    // Cognito's hosted login) set Cross-Origin-Opener-Policy: same-origin
+    // when the popup navigates to the IdP origin, which severs the opener
+    // relationship. A side-effect is that popup.closed returns true even
+    // while the popup is open, so any watchdog that treats popup.closed as
+    // "user cancelled" fires spuriously the moment the IdP page loads.
+    //
+    // We accept the message via two channels and use whichever arrives first:
+    //   1. BroadcastChannel('oidc-callback-<state>'). Works even when the
+    //      IdP set Cross-Origin-Opener-Policy on the popup.
+    //   2. window.postMessage from the popup's opener. Works when COOP is lax.
+    async function awaitPopupResult(popup, state) {
         if (!popup) {
             throw new Error('Popup blocked by browser. Allow popups for this site and try again.');
         }
+        const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
         return new Promise((resolve, reject) => {
             let done = false;
+            let bc = null;
             function finish(fn, arg) {
                 if (done) return;
                 done = true;
-                clearInterval(watchdog);
+                clearTimeout(timeout);
                 window.removeEventListener('message', onMessage);
+                try { if (bc) bc.close(); } catch (e) { /* ignore */ }
                 fn(arg);
             }
-            const onMessage = (e) => {
-                if (e.origin !== window.location.origin) return;
-                if (!e.data || e.data.type !== 'oidc-callback') return;
-                if (e.data.error) {
-                    finish(reject, new Error(`${e.data.error}: ${e.data.errorDescription || ''}`.trim()));
+            const handlePayload = (data) => {
+                if (!data || data.type !== 'oidc-callback') return;
+                if (data.error) {
+                    finish(reject, new Error(`${data.error}: ${data.errorDescription || ''}`.trim()));
                 } else {
-                    finish(resolve, { code: e.data.code, state: e.data.state });
+                    finish(resolve, { code: data.code, state: data.state });
                 }
             };
+            const onMessage = (e) => {
+                if (e.origin !== window.location.origin) return;
+                handlePayload(e.data);
+            };
             window.addEventListener('message', onMessage);
-            const watchdog = setInterval(() => {
-                if (popup.closed) finish(reject, new Error('Sign-in popup closed before completion'));
-            }, 500);
+
+            try {
+                if (typeof BroadcastChannel === 'function') {
+                    bc = new BroadcastChannel('oidc-callback-' + state);
+                    bc.onmessage = (e) => handlePayload(e.data);
+                }
+            } catch (e) { /* ignore, fall back to postMessage only */ }
+
+            const timeout = setTimeout(() => {
+                finish(reject, new Error('Sign-in timed out. Close the popup and try again.'));
+            }, TIMEOUT_MS);
         });
     }
 
@@ -113,7 +139,7 @@
 
         let result;
         try {
-            result = await awaitPopupResult(popup);
+            result = await awaitPopupResult(popup, state);
         } finally {
             sessionStorage.removeItem(SS_STATE);
         }
