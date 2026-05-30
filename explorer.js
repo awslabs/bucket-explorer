@@ -129,13 +129,16 @@ function stripLeadTrailSlash(s) {
 }
 
 //
-// AWS SDK v3 adapters. The original code targeted the AWS SDK v2 surface
-// (callback-style methods, a global `AWS.config`, `s3.makeUnauthenticatedRequest`,
-// `s3.upload`, `s3.getSignedUrl`). v3 has none of those: each client owns its
-// own config, and operations are dispatched via `client.send(new XCommand(...))`.
-// To minimize churn in the controllers below, we provide a small `awsState`
-// wrapper that holds the active region + credentials and exposes thin helpers
-// matching the call shapes the rest of the file already uses.
+// AWS SDK v3 adapters.
+//
+// The old code used AWS SDK v2: callbacks, a global AWS.config, s3.upload,
+// s3.getSignedUrl, makeUnauthenticatedRequest, and so on. v3 doesn't have
+// any of those. Each client has its own config and you call operations as
+// client.send(new XCommand(...)) which returns a Promise.
+//
+// Instead of rewriting every controller, we keep the old calls and
+// add a small `awsState` wrapper that owns the current region + credentials
+// and hands out fresh S3/IAM/STS clients when necessary.
 //
 const { S3, IAM, STS, LibStorage, S3Presigner } = window.AwsSdk;
 
@@ -220,8 +223,8 @@ function normalizeAwsError(err) {
     return err;
 }
 
-// Bridge a v3 send() promise back into v2's (err, data) callback shape so we
-// can leave the v2-style call sites mostly intact below.
+// "Bridge" a v3 send() promise back into v2's (err, data) callback shape so we
+// can leave the v2-style call sites mostly intact further in the code.
 function sendCb(client, command, cb) {
     client.send(command).then(
         (data) => cb(null, data),
@@ -304,20 +307,26 @@ function SharedService($rootScope) {
         }
     };
 
+    // Used by the OIDC "Sign out" button in SettingsController.
+    //
     // Wipe all session state: clear credentials in awsState, drop the active
     // bucket and prefix, and broadcast a sign-out so listeners can clear the
-    // table. The Settings modal is re-opened so the user is visibly back to
-    // an unauthenticated starting state. Used by the OIDC "Sign out" button
-    // in SettingsController.
+    // table.
     //
-    // Note: we deliberately do NOT touch `this.skew` here. Pre-existing code
+    // The Settings modal/popup is re-opened and user is back to
+    // an unauthenticated starting state.
+    //
+    // It seems there is a problem with 'this.skew' here. Pre-existing code
     // in this service uses `this.X` inside arrow functions, which binds to
-    // the enclosing scope, not to `shared`. As a result `this.skew` has been
-    // effectively unreachable from outside this function -- the clock-skew
-    // correction in changeSettings has never actually run for that reason.
-    // Resetting `this.skew = true` here would resurrect that broken branch
-    // and cause `this.correctClockSkew is not a function` on the next
-    // sign-in. Fixing the latent bug is out of scope for this branch.
+    // the enclosing scope, not to `shared`.
+    // From current understanding `this.skew` has been unreachable from outside
+    // this function -- the clock-skew correction in changeSettings has never
+    // actually run for that reason.
+    // Resetting `this.skew = true` here is causing problems and causes
+    // `this.correctClockSkew is not a function` on the next sign-in.
+    //
+    // This will be dealt with at later stage
+
     shared.signOut = () => {
         DEBUG.log('SharedService::signOut');
         awsState.update({ region: 'us-east-1', credentials: null });
@@ -1055,8 +1064,8 @@ function SettingsController($scope, SharedService) {
     $scope.settings.stscred = null;
 
     // OIDC state. settings.oidcEnabled is what the modal checks to decide
-    // whether to show the "Sign in with AWS Identity Center" option, and is
-    // wired up to the presence of /config.json. The $scope.oidc bag holds the
+    // whether to show the "Sign in with OIDC" option, and is
+    // dependent on the presence of /config.json. The $scope.oidc bag holds the
     // transient state of the in-progress sign-in flow.
     $scope.settings.oidcEnabled = false;
     $scope.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
@@ -1133,9 +1142,11 @@ function SettingsController($scope, SharedService) {
 
     $scope.signOut = () => {
         DEBUG.log('OIDC sign out');
-        // Clear the modal's local state and reset to a fresh, unauthenticated
-        // starting position. SharedService.signOut wipes awsState, the active
-        // bucket, and the table, then re-opens this modal.
+        // Clear credentials and the active bucket selection so the user is
+        // visibly signed out, but keep the user's region choice and the
+        // remembered list of buckets so they don't have to retype next
+        // time. SharedService.signOut wipes awsState, drops the active
+        // bucket and prefix, clears the table, and re-opens this modal.
         $scope.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
         $scope.settings.auth = 'anon';
         $scope.settings.bucket = '';
@@ -1833,9 +1844,9 @@ angular.module('aws-js-s3-explorer', [])
 $(document).ready(() => {
     DEBUG.log('Version jQuery', $.fn.jquery);
 
-    // v3 has no global config; the awsState wrapper above owns the active
-    // region/credentials. Default region kicks in when the user opens
-    // Settings without picking one (mapped to us-east-1 inside awsState).
+    // v3 has no AWS.config global. Active region and credentials live in
+    // the `awsState` wrapper above; awsState defaults the region to
+    // 'us-east-1' if no one has set one.
 
     // Show navbuttons
     $('#navbuttons').removeClass('hidden');

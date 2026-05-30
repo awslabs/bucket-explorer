@@ -53,14 +53,14 @@
 
     // Open a popup window, wait until either:
     // - it broadcasts an oidc-callback to us (success), or
-    // - we time out after several minutes.
+    // - we time out after several (5 in our case) minutes.
     //
-    // Note: we deliberately do NOT poll popup.closed. Modern IdPs (including
+    // Note: we deliberately do NOT poll and rely on "popup.closed". Modern IdPs (including
     // Cognito's hosted login) set Cross-Origin-Opener-Policy: same-origin
     // when the popup navigates to the IdP origin, which severs the opener
-    // relationship. A side-effect is that popup.closed returns true even
+    // relationship. A "famous" side-effect of that is that "popup.closed" returns true even
     // while the popup is open, so any watchdog that treats popup.closed as
-    // "user cancelled" fires spuriously the moment the IdP page loads.
+    // "user cancelled", misbehaves and thinks popup was immmediately closed.
     //
     // We accept the message via two channels and use whichever arrives first:
     //   1. BroadcastChannel('oidc-callback-<state>'). Works even when the
