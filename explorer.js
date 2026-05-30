@@ -1076,7 +1076,14 @@ function SettingsController($scope, SharedService) {
         .then((cfg) => {
             if (!cfg || !cfg.idp || !cfg.aws) return;
             oidcConfig = cfg;
-            $scope.$apply(() => { $scope.settings.oidcEnabled = true; });
+            $scope.$apply(() => {
+                $scope.settings.oidcEnabled = true;
+                // Pre-fill the Region dropdown so it doesn't open blank
+                // even before the user signs in.
+                if (cfg.aws.region && !$scope.settings.region) {
+                    $scope.settings.region = cfg.aws.region;
+                }
+            });
             DEBUG.log('OIDC config loaded:', { idp: cfg.idp, aws: { region: cfg.aws.region, roleArn: cfg.aws.roleArn } });
         })
         .catch((err) => {
@@ -1152,7 +1159,6 @@ function SettingsController($scope, SharedService) {
         $scope.settings.bucket = '';
         $scope.settings.entered_bucket = '';
         $scope.settings.selected_bucket = '';
-        $scope.settings.buckets = [];
         $scope.settings.bucketlistTouched = false;
         $scope.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
         SharedService.signOut();
