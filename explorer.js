@@ -1158,7 +1158,15 @@ function SettingsController($scope, SharedService) {
         $scope.settings.auth = 'anon';
         $scope.settings.bucket = '';
         $scope.settings.entered_bucket = '';
-        $scope.settings.selected_bucket = '';
+        // If there are saved buckets, default-select the first one so the
+        // dropdown lands on a real bucket rather than "Other ..." with no
+        // text field visible (because bucketlistTouched is false). If the
+        // user wants a different bucket they can switch to "Other ...".
+        if ($scope.settings.buckets && $scope.settings.buckets.length > 0) {
+            $scope.settings.selected_bucket = $scope.settings.buckets[0];
+        } else {
+            $scope.settings.selected_bucket = '';
+        }
         $scope.settings.bucketlistTouched = false;
         $scope.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
         SharedService.signOut();

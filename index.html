@@ -80,7 +80,7 @@ permissions and limitations under the License.
                                                 <option value="">Other ...</option>
                                             </select>
                                         </div>
-                                        <div class="input-group bottom-marg-10" ng-show="!settings.buckets.length || (settings.buckets.length && settings.selected_bucket==='' && settings.bucketlistTouched)">
+                                        <div class="input-group bottom-marg-10" ng-if="!settings.buckets.length || (settings.buckets.length && settings.selected_bucket==='' && settings.bucketlistTouched)">
                                             <span class="input-group-addon">Bucket</span>
                                             <input name="bucket" ng-model="settings.entered_bucket" type="text" class="form-control" placeholder="bucket" ng-required="!buckets.length"/>
                                         </div>
