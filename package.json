@@ -12,15 +12,15 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@aws-sdk/client-iam": "3.687.0",
-    "@aws-sdk/client-s3": "3.687.0",
-    "@aws-sdk/client-sts": "3.687.0",
-    "@aws-sdk/lib-storage": "3.687.0",
-    "@aws-sdk/s3-request-presigner": "3.687.0"
+    "@aws-sdk/client-iam": "3.1068.0",
+    "@aws-sdk/client-s3": "3.1068.0",
+    "@aws-sdk/client-sts": "3.1068.0",
+    "@aws-sdk/lib-storage": "3.1068.0",
+    "@aws-sdk/s3-request-presigner": "3.1068.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.3",
-    "esbuild": "0.24.0",
+    "esbuild": "0.28.1",
     "eslint": "^9.39.3",
     "globals": "^17.4.0"
   }
