@@ -6,16 +6,13 @@ export default [
     {
         files: ["**/*.js"],
         languageOptions: {
-            ecmaVersion: 2020,
-            sourceType: "script",
+            ecmaVersion: 2022,
+            sourceType: "module",
             globals: {
                 ...globals.browser,
                 AwsSdk: "readonly",
                 OidcClient: "readonly",
-                bootbox: "readonly",
                 moment: "readonly",
-                $: "readonly",
-                angular: "writable",
             },
         },
         rules: {

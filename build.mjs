@@ -1,10 +1,11 @@
 // Bundles the AWS SDK v3 surface used by the explorer into a single browser
 // script that exposes a global `AwsSdk` namespace, then assembles the
-// runtime files (index.html, explorer.css, explorer.js, callback.html,
-// oidc-client.js, optional config.json, and vendor/aws-sdk-bundle.js)
-// into a clean `dist/` directory ready for deployment to S3.
+// runtime files (index.html, explorer.css, the Vue app under app/,
+// callback.html, oidc-client.js, optional config.json, and
+// vendor/aws-sdk-bundle.js) into a clean `dist/` directory ready for
+// deployment to S3.
 import { build } from "esbuild";
-import { access, copyFile, mkdir, rm, stat } from "node:fs/promises";
+import { access, copyFile, cp, mkdir, rm, stat } from "node:fs/promises";
 
 await mkdir("vendor", { recursive: true });
 
@@ -39,7 +40,6 @@ await mkdir("dist/vendor", { recursive: true });
 const requiredFiles = [
     ["index.html", "dist/index.html"],
     ["explorer.css", "dist/explorer.css"],
-    ["explorer.js", "dist/explorer.js"],
     ["oidc-client.js", "dist/oidc-client.js"],
     ["callback.html", "dist/callback.html"],
     [bundlePath, "dist/vendor/aws-sdk-bundle.js"],
@@ -49,7 +49,10 @@ for (const [src, dest] of requiredFiles) {
     await copyFile(src, dest);
 }
 
-// config.json is optional; when present it enables the Sign-in-with-AWS
+// The Vue app source (ES modules, no build step) is copied as-is.
+await cp("app", "dist/app", { recursive: true });
+
+// config.json is optional; when present it enables the Sign-in-with-OIDC
 // option. Deployers ship their own; we never commit one.
 try {
     await access("config.json");
@@ -59,4 +62,4 @@ try {
     console.log("No config.json present (OIDC will be disabled in dist).");
 }
 
-console.log(`Wrote dist/ (${requiredFiles.length} required files): upload these to your S3 bucket.`);
+console.log(`Wrote dist/ (${requiredFiles.length} files + app/): upload these to your S3 bucket.`);

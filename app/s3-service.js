@@ -278,7 +278,7 @@ async function s3CallWithRetry(CommandCtor, params, maxRetries = 5) {
     const s3 = awsState.s3();
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-            // eslint-disable-next-line no-await-in-loop
+
             return await s3.send(new CommandCtor(params));
         } catch (rawErr) {
             const err = normalizeAwsError(rawErr);
@@ -289,7 +289,7 @@ async function s3CallWithRetry(CommandCtor, params, maxRetries = 5) {
                 || code === 'ServiceUnavailable' || status === 503 || status === 429;
             if (retryable && attempt < maxRetries) {
                 const delay = (2 ** attempt) * 1000 + Math.random() * 1000;
-                // eslint-disable-next-line no-await-in-loop
+
                 await new Promise((r) => { setTimeout(r, delay); });
             } else {
                 throw err;
@@ -314,14 +314,14 @@ async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal) {
     let ContinuationToken;
     let deleted = 0;
     do {
-        // eslint-disable-next-line no-await-in-loop
+
         const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
             Bucket, Prefix, MaxKeys: DELETE_BATCH_SIZE, ContinuationToken,
         });
         const keys = (data.Contents || []).map((o) => o.Key);
         ContinuationToken = data.IsTruncated ? data.NextContinuationToken : undefined;
         if (keys.length === 0) break;
-        // eslint-disable-next-line no-await-in-loop
+
         deleted += await deleteBatch(Bucket, keys);
         if (onProgress) onProgress(runningTotal + deleted);
     } while (ContinuationToken);
@@ -348,15 +348,15 @@ export async function deleteObjects({ Bucket, objects, delimiter, onProgress }) 
         const key = obj.key;
         if (isfolder(key) && delimiter) {
             // Flush buffered individual keys first to keep progress coherent.
-            // eslint-disable-next-line no-await-in-loop
+
             await flush();
-            // eslint-disable-next-line no-await-in-loop
+
             total += await listAndDeletePrefix(Bucket, key, onProgress, total);
         } else if (!seen.has(key)) {
             seen.add(key);
             pending.push(key);
             if (pending.length >= DELETE_BATCH_SIZE) {
-                // eslint-disable-next-line no-await-in-loop
+
                 await flush();
             }
         }

@@ -86,7 +86,7 @@ export default {
         },
         onCancel() {
             if (this.uploading && this.activeUploads.length) {
-                this.activeUploads.forEach((u) => { try { u.abort(); } catch (e) { /* ignore */ } });
+                this.activeUploads.forEach((u) => { try { u.abort(); } catch { /* ignore */ } });
                 this.activeUploads = [];
             } else {
                 this.$emit('close');

@@ -16,7 +16,7 @@ async function readAllDirectoryEntries(directoryReader) {
     let batch = await readEntriesPromise(directoryReader);
     while (batch.length > 0) {
         entries.push(...batch);
-        // eslint-disable-next-line no-await-in-loop
+
         batch = await readEntriesPromise(directoryReader);
     }
     return entries;
@@ -39,12 +39,12 @@ async function getAllFileEntries(dataTransferItemList) {
         const entry = queue.shift();
         if (!entry) continue;
         if (entry.isFile) {
-            // eslint-disable-next-line no-await-in-loop
+
             const file = await filePromise(entry);
             file.fullPath = entry.fullPath.substring(1);
             fileEntries.push(file);
         } else if (entry.isDirectory) {
-            // eslint-disable-next-line no-await-in-loop
+
             queue.push(...await readAllDirectoryEntries(entry.createReader()));
         }
     }

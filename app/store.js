@@ -69,7 +69,7 @@ export async function loadOidcConfig() {
         if (cfg.aws.region && !state.settings.region) {
             state.settings.region = cfg.aws.region;
         }
-    } catch (e) {
+    } catch {
         // No config.json -> OIDC option stays hidden, app works as before.
     }
 }
@@ -191,7 +191,7 @@ export async function refresh() {
     try {
         let marker;
         do {
-            // eslint-disable-next-line no-await-in-loop
+
             const data = await listObjectsPage({
                 Bucket: s.bucket,
                 Prefix: s.prefix,
