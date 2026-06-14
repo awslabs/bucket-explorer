@@ -7,8 +7,8 @@
 //   - the awsState wrapper (region + credentials -> per-call SDK clients)
 //   - thin promise-based wrappers around the S3/STS/IAM operations the UI uses
 //
-// Depends only on the global window.AwsSdk (the bundled AWS SDK v3) and
-// window.moment. No Vue, jQuery, or Angular in here.
+// Depends only on the global window.AwsSdk (the bundled AWS SDK v3).
+// No Vue, jQuery, or Angular in here.
 
 const { S3, IAM, STS, LibStorage, S3Presigner } = window.AwsSdk;
 

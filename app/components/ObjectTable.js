@@ -11,6 +11,7 @@ import {
     awsState, object2hrefvirt, getSignedDownloadUrl, bytesToSize,
     fullpath2filename, prefix2folder, fullpath2pathname, mapStorage, normalizeAwsError,
 } from '../s3-service.js';
+import { fromNow, formatTimestamp } from '../date-utils.js';
 
 export default {
     data() {
@@ -64,10 +65,10 @@ export default {
             return row.isFolder ? '' : fullpath2pathname(row.key);
         },
         fromNow(d) {
-            return d ? window.moment.min(window.moment(d), window.moment()).fromNow() : '';
+            return fromNow(d);
         },
         timestamp(d) {
-            return d ? window.moment(d).local().format('YYYY-MM-DD HH:mm:ss') : '';
+            return formatTimestamp(d);
         },
         sizeText(row) {
             return row.size != null ? bytesToSize(row.size) : '';

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Vue 3 rewrite of the AWS JavaScript S3 Explorer (v3 alpha). No build step:
 Vue is loaded as an ES module from a CDN via the import map below, and the
-AWS SDK bundle / OIDC client / moment are loaded as classic globals first.
+AWS SDK bundle / OIDC client are loaded as classic globals first.
 -->
 <html lang="en">
 
@@ -24,7 +24,6 @@ AWS SDK bundle / OIDC client / moment are loaded as classic globals first.
     <div id="app"></div>
 
     <!-- Classic global libraries loaded before the Vue module. -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.29.4/moment.min.js" integrity="sha512-+H4iLjY3JsKiF2V6N366in5IQHj2uEsGV7Pp/GRcm0fn76aPAk5V8xB6n8fQhhSonTqTXs/klFz4D0GIn6Br9g==" crossorigin="anonymous"></script>
     <script src="vendor/aws-sdk-bundle.js"></script>
     <script src="oidc-client.js"></script>
 
