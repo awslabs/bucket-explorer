@@ -4,7 +4,7 @@ Note: if you are looking for the original, view-only version of this tool then p
 
 AWS JavaScript S3 Explorer (v3 alpha) is a JavaScript application that uses AWS's JavaScript SDK and S3 APIs to make the contents of an S3 bucket easy to browse via a web browser. We've created this to enable easier sharing and management of objects and data in Amazon S3.
 
-The index.html, explorer.js, and explorer.css files in this bucket contain the entire application. A visitor to the index.html page is prompted to enter the name of an Amazon S3 bucket and optionally supply AWS credentials. Upon supplying the required information, the contents of the bucket will be rendered on the page.
+The application is a no-build Vue 3 single-page app. The runtime files are `index.html`, the `app/` directory (the Vue components and services, loaded as ES modules), `explorer.css`, `oidc-client.js`, `callback.html`, and the bundled AWS SDK at `vendor/aws-sdk-bundle.js`. A visitor to the index.html page is prompted to enter the name of an Amazon S3 bucket and optionally supply AWS credentials (or sign in via OIDC). Upon supplying the required information, the contents of the bucket will be rendered on the page. Run `npm run build` to produce a clean `dist/` containing exactly the files to upload.
 
 **Important**: unless you explicitly want everyone on the internet to be able to read your S3 bucket, you should ensure that your S3 bucket is **not** public. You can read more at [Security Best Practices for Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/dev/security-best-practices.html).
 
@@ -64,8 +64,8 @@ Note that in the general case, you are working with two distinct S3 buckets:
 
 To deploy S3 Explorer, you have to do the following:
 
-1. store index.html, explorer.css, and explorer.js in BUCKET1
-2. apply an S3 bucket policy to BUCKET1 that allows unauthenticated read of the 3 files
+1. run `npm run build` and store the contents of the generated `dist/` directory in BUCKET1 (index.html, the app/ directory, explorer.css, oidc-client.js, callback.html, vendor/aws-sdk-bundle.js, and optionally config.json)
+2. apply an S3 bucket policy to BUCKET1 that allows unauthenticated read of those files
 
 To launch and use S3 Explorer to explore BUCKET2 you have to do the following:
 
@@ -93,16 +93,14 @@ Using the [AWS Console for S3](https://s3.console.aws.amazon.com/), click your b
       "Principal": "*",
       "Action": "s3:Get*",
       "Resource": [
-        "arn:aws:s3:::BUCKET1/index.html",
-        "arn:aws:s3:::BUCKET1/explorer.css",
-        "arn:aws:s3:::BUCKET1/explorer.js"
+        "arn:aws:s3:::BUCKET1/*"
       ]
     }
   ]
 }
 ```
 
-Note that this policy will allow anyone to get the listed files from the bucket, but it will *not* allow them to upload, modify, or delete files.
+Note that this policy allows anyone to read any object in the hosting bucket (which should contain only the explorer's static files), but it will *not* allow them to upload, modify, or delete files. If you prefer, you can enumerate the individual files (index.html, explorer.css, oidc-client.js, callback.html, the app/ files, and vendor/aws-sdk-bundle.js) instead of using the `/*` wildcard.
 
 If you prefer to restrict the set of source IPs that can access the files then you can do this with an additional bucket policy condition on source IP address. Add the following policy fragment to the S3 bucket policy, replacing *203.0.113.0/24* with the relevant IP CIDR block:
 
@@ -347,3 +345,21 @@ Practical options when Identity Center is involved:
 * No silent refresh of expiring credentials. When the session expires, the user clicks **Fetch credentials** again.
 * No multi-account or multi-role selection. One role per deployment.
 * No backend service. Everything is browser-only.
+
+### Upload integrity (request checksums)
+
+The S3 client is configured with `requestChecksumCalculation: "WHEN_REQUIRED"`
+(and the matching `responseChecksumValidation`). Recent AWS SDK for
+JavaScript releases default to `WHEN_SUPPORTED`, which adds a CRC32 checksum
+to every request; in the browser this breaks multipart uploads via
+`@aws-sdk/lib-storage` with `InvalidRequest: ... the checksum for each part
+... was missing`. `WHEN_REQUIRED` disables the optional per-part checksum and
+restores working uploads, matching the integrity posture the tool had before
+the SDK was upgraded (uploads are still protected in transit by TLS).
+
+The tradeoff: objects uploaded through the explorer do not carry an
+SDK-computed CRC32, and S3 does not independently verify per-part integrity
+beyond TLS. If you need stored checksums or end-to-end integrity
+verification, force a single algorithm explicitly on the upload
+(`ChecksumAlgorithm: "CRC32"`) instead -- at the cost of in-browser checksum
+computation for large files.

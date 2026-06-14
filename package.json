@@ -2,9 +2,9 @@
   "name": "aws-js-s3-explorer",
   "version": "1.0.0",
   "description": "AWS JavaScript S3 Explorer",
-  "main": "explorer.js",
+  "main": "app/main.js",
   "scripts": {
-    "lint": "eslint explorer.js",
+    "lint": "eslint app",
     "build": "node build.mjs",
     "test": "echo \"Error: no test specified\" && exit 1"
   },

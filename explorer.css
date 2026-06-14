@@ -25,8 +25,11 @@ td {
     padding: 6px 12px;
 }
 
-.input-group-addon {
-    min-width: 150px;
+.input-group-text {
+    width: 11rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .bottom-marg-10 {
@@ -65,15 +68,8 @@ td {
 }
 */
 
-.dropzone.dragover {
-    /*border: 1px solid #0088CC;*/
-    /*border: 2px dashed #0088CC;*/
-    /*outline: 4px dashed #0088CC;*/
-    /*outline-radius: 5px;*/
+.dragover {
     box-shadow: 0 0 3pt 2pt #0088CC;
-    /*border: 5px dashed #0088CC;*/
-    /*padding: 5px;*/
-    /*outline: 5px dashed #0088CC;*/
 }
 
 #upload-tbody .progress {
