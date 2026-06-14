@@ -347,3 +347,21 @@ Practical options when Identity Center is involved:
 * No silent refresh of expiring credentials. When the session expires, the user clicks **Fetch credentials** again.
 * No multi-account or multi-role selection. One role per deployment.
 * No backend service. Everything is browser-only.
+
+### Upload integrity (request checksums)
+
+The S3 client is configured with `requestChecksumCalculation: "WHEN_REQUIRED"`
+(and the matching `responseChecksumValidation`). Recent AWS SDK for
+JavaScript releases default to `WHEN_SUPPORTED`, which adds a CRC32 checksum
+to every request; in the browser this breaks multipart uploads via
+`@aws-sdk/lib-storage` with `InvalidRequest: ... the checksum for each part
+... was missing`. `WHEN_REQUIRED` disables the optional per-part checksum and
+restores working uploads, matching the integrity posture the tool had before
+the SDK was upgraded (uploads are still protected in transit by TLS).
+
+The tradeoff: objects uploaded through the explorer do not carry an
+SDK-computed CRC32, and S3 does not independently verify per-part integrity
+beyond TLS. If you need stored checksums or end-to-end integrity
+verification, force a single algorithm explicitly on the upload
+(`ChecksumAlgorithm: "CRC32"`) instead -- at the cost of in-browser checksum
+computation for large files.

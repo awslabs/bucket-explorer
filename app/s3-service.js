@@ -115,6 +115,14 @@ export const awsState = {
     isAnonymous() { return _credentials === null; },
     s3() {
         const { cfg, anonymous } = buildClientConfig();
+        // The AWS SDK (>= late-2024 releases) defaults to adding CRC32
+        // request checksums (requestChecksumCalculation = WHEN_SUPPORTED).
+        // For browser multipart uploads via lib-storage this produces an
+        // "InvalidRequest: ... checksum for each part ... was missing"
+        // error from S3. Reverting to WHEN_REQUIRED disables the default
+        // per-part checksum and restores working multipart uploads.
+        cfg.requestChecksumCalculation = 'WHEN_REQUIRED';
+        cfg.responseChecksumValidation = 'WHEN_REQUIRED';
         const client = new S3.S3Client(cfg);
         if (anonymous) attachAnonMiddleware(client);
         return client;
@@ -234,4 +242,125 @@ export async function createFolder(Bucket, Key) {
     }
     await s3.send(new S3.PutObjectCommand({ Bucket, Key }));
     return 'created';
+}
+
+// ---------------------------------------------------------------------------
+// Upload (multipart via lib-storage)
+// ---------------------------------------------------------------------------
+
+// Start an upload. Returns { done, abort } where `done` is the lib-storage
+// promise and `abort()` cancels it. `onProgress(loaded, total)` is called as
+// bytes flow.
+export function uploadFile({ Bucket, Key, Body, ContentType, onProgress }) {
+    const s3 = awsState.s3();
+    const upload = new LibStorage.Upload({
+        client: s3,
+        params: { Bucket, Key, Body, ContentType },
+    });
+    if (onProgress) {
+        upload.on('httpUploadProgress', (evt) => {
+            onProgress(evt.loaded || 0, evt.total || 0);
+        });
+    }
+    return {
+        done: upload.done(),
+        abort: () => upload.abort(),
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Delete (batched, paginated, with exponential-backoff retry)
+// ---------------------------------------------------------------------------
+
+const DELETE_BATCH_SIZE = 1000; // S3 DeleteObjects hard limit
+
+async function s3CallWithRetry(CommandCtor, params, maxRetries = 5) {
+    const s3 = awsState.s3();
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+            // eslint-disable-next-line no-await-in-loop
+            return await s3.send(new CommandCtor(params));
+        } catch (rawErr) {
+            const err = normalizeAwsError(rawErr);
+            const code = err.code || err.name;
+            const status = err.statusCode || (err.$metadata && err.$metadata.httpStatusCode);
+            const retryable = err.retryable
+                || code === 'SlowDown' || code === 'Throttling' || code === 'ThrottlingException'
+                || code === 'ServiceUnavailable' || status === 503 || status === 429;
+            if (retryable && attempt < maxRetries) {
+                const delay = (2 ** attempt) * 1000 + Math.random() * 1000;
+                // eslint-disable-next-line no-await-in-loop
+                await new Promise((r) => { setTimeout(r, delay); });
+            } else {
+                throw err;
+            }
+        }
+    }
+    return undefined;
+}
+
+async function deleteBatch(Bucket, keys) {
+    const result = await s3CallWithRetry(S3.DeleteObjectsCommand, {
+        Bucket,
+        Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+    });
+    const errors = (result && result.Errors) ? result.Errors.length : 0;
+    return keys.length - errors;
+}
+
+// Stream a folder prefix: list one page (<=1000) and delete it before listing
+// the next, so we never hold more than a page of keys in memory.
+async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal) {
+    let ContinuationToken;
+    let deleted = 0;
+    do {
+        // eslint-disable-next-line no-await-in-loop
+        const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
+            Bucket, Prefix, MaxKeys: DELETE_BATCH_SIZE, ContinuationToken,
+        });
+        const keys = (data.Contents || []).map((o) => o.Key);
+        ContinuationToken = data.IsTruncated ? data.NextContinuationToken : undefined;
+        if (keys.length === 0) break;
+        // eslint-disable-next-line no-await-in-loop
+        deleted += await deleteBatch(Bucket, keys);
+        if (onProgress) onProgress(runningTotal + deleted);
+    } while (ContinuationToken);
+    return deleted;
+}
+
+// Delete a list of objects/folders. `objects` is an array of { key, isFolder }.
+// `delimiter` ('/' or '') decides whether folder entries are expanded.
+// `onProgress(total)` reports cumulative deleted count.
+// Returns the total number of keys deleted.
+export async function deleteObjects({ Bucket, objects, delimiter, onProgress }) {
+    let total = 0;
+    const pending = [];
+    const seen = new Set();
+
+    async function flush() {
+        if (pending.length === 0) return;
+        const batch = pending.splice(0, pending.length);
+        total += await deleteBatch(Bucket, batch);
+        if (onProgress) onProgress(total);
+    }
+
+    for (const obj of objects) {
+        const key = obj.key;
+        if (isfolder(key) && delimiter) {
+            // Flush buffered individual keys first to keep progress coherent.
+            // eslint-disable-next-line no-await-in-loop
+            await flush();
+            // eslint-disable-next-line no-await-in-loop
+            total += await listAndDeletePrefix(Bucket, key, onProgress, total);
+        } else if (!seen.has(key)) {
+            seen.add(key);
+            pending.push(key);
+            if (pending.length >= DELETE_BATCH_SIZE) {
+                // eslint-disable-next-line no-await-in-loop
+                await flush();
+            }
+        }
+    }
+    await flush();
+    return total;
 }

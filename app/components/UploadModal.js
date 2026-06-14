@@ -1,0 +1,148 @@
+// Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Upload modal: review the staged files (from drag/drop or the file picker),
+// upload them with per-file progress, allow cancel. Replaces the AngularJS
+// UploadController. Files are read from state.upload.files.
+
+import { state, refresh } from '../store.js';
+import { uploadFile, bytesToSize, normalizeAwsError } from '../s3-service.js';
+
+export default {
+    props: { show: { type: Boolean, default: false } },
+    emits: ['close'],
+    data() {
+        return {
+            rows: [], uploading: false, completed: false, activeUploads: [],
+        };
+    },
+    computed: {
+        prefix() { return state.view.prefix || ''; },
+        title() { return `${state.view.bucket}/${this.prefix}`; },
+    },
+    watch: {
+        show(open) {
+            if (open) this.buildRows();
+        },
+    },
+    methods: {
+        buildRows() {
+            this.rows = state.upload.files.map((f) => ({
+                file: f,
+                name: f.fullPath || f.name,
+                type: f.type,
+                size: bytesToSize(f.size),
+                percent: 0,
+                status: '', // '', 'done', 'error', 'cancelled'
+                message: '',
+            }));
+            this.uploading = false;
+            this.activeUploads = [];
+            this.completed = false;
+        },
+        async onUpload() {
+            if (this.uploading || this.completed || !this.rows.length) return;
+            this.uploading = true;
+            this.activeUploads = [];
+
+            const bucket = state.view.bucket;
+            const prefix = this.prefix;
+
+            await Promise.all(this.rows.map(async (row) => {
+                const key = (prefix || '') + (row.file.fullPath ? row.file.fullPath : row.file.name);
+                const handle = uploadFile({
+                    Bucket: bucket,
+                    Key: key,
+                    Body: row.file,
+                    ContentType: row.file.type,
+                    onProgress: (loaded, total) => {
+                        row.percent = total ? Math.round((loaded * 100) / total) : 0;
+                    },
+                });
+                this.activeUploads.push(handle);
+                try {
+                    await handle.done;
+                    row.percent = 100;
+                    row.status = 'done';
+                } catch (rawErr) {
+                    const err = normalizeAwsError(rawErr);
+                    const code = err.code || err.name;
+                    if (code === 'AccessDenied') {
+                        row.status = 'error';
+                        row.message = 'Access Denied';
+                    } else if (code === 'RequestAbortedError' || code === 'AbortError') {
+                        row.status = 'cancelled';
+                        row.message = 'Cancelled';
+                    } else {
+                        row.status = 'error';
+                        row.message = `Failed: ${code}`;
+                    }
+                }
+            }));
+
+            this.uploading = false;
+            this.completed = true;
+            await refresh();
+        },
+        onCancel() {
+            if (this.uploading && this.activeUploads.length) {
+                this.activeUploads.forEach((u) => { try { u.abort(); } catch (e) { /* ignore */ } });
+                this.activeUploads = [];
+            } else {
+                this.$emit('close');
+            }
+        },
+        rowClass(row) {
+            if (row.status === 'done') return 'progress-bar-success';
+            if (row.status === 'error') return 'progress-bar-danger';
+            if (row.status === 'cancelled') return 'progress-bar-warning';
+            return '';
+        },
+    },
+    template: `
+    <div class="modal fade in" tabindex="-1" style="display:block;" v-if="show">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+          <div class="modal-header">
+            <button type="button" class="close" @click="$emit('close')" :disabled="uploading">&times;</button>
+            <h4 class="modal-title">Upload to:&nbsp;{{ title }}</h4>
+          </div>
+          <div class="modal-body">
+            <p>Please confirm that you want to upload the following files to S3.</p>
+            <table class="table table-bordered table-hover table-striped">
+              <thead>
+                <tr><th>#</th><th>Filename</th><th>Type</th><th>Size</th><th>Progress</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, i) in rows" :key="i">
+                  <td>{{ i + 1 }}</td>
+                  <td>{{ row.name }}</td>
+                  <td>{{ row.type }}</td>
+                  <td>{{ row.size }}</td>
+                  <td style="min-width:160px;">
+                    <div class="progress" style="margin-bottom:0;">
+                      <span class="progress-bar" :class="rowClass(row)" :style="{ width: row.percent + '%' }">
+                        {{ row.message || (row.percent + '%') }}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-default" @click="onCancel">
+              {{ uploading ? 'Cancel' : 'Close' }}
+            </button>
+            <button type="button" class="btn btn-primary" @click="onUpload" :disabled="uploading || completed || !rows.length">
+              <i class="fa fa-cloud-upload-alt fa-lg"></i>&nbsp;
+              <span v-if="completed">Uploaded</span>
+              <span v-else-if="!uploading">Upload ({{ rows.length }})</span>
+              <span v-else>Uploading...</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    `,
+};

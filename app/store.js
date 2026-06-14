@@ -49,6 +49,9 @@ export const state = reactive({
 
     // OIDC config loaded from config.json (null until loaded / if absent).
     oidcConfig: null,
+
+    // Files staged for upload (raw File objects, possibly with .fullPath).
+    upload: { files: [] },
 });
 
 // ---------------------------------------------------------------------------
