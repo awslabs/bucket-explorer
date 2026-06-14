@@ -1,4 +1,4 @@
-// Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
 // Add Folder modal. Creates a zero-byte object with a trailing slash to

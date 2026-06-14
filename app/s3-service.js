@@ -1,14 +1,14 @@
-// Copyright 2018-2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Copyright 2018-2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
 // Framework-agnostic S3 service layer, extracted from the original
 // explorer.js so it can be reused by the Vue 3 UI. Contains:
 //   - pure path/format helpers
 //   - the awsState wrapper (region + credentials -> per-call SDK clients)
-//   - thin promise-based wrappers around the S3/STS/IAM operations the UI uses
+//   - promise-based wrappers around the S3/STS/IAM operations the UI uses
 //
 // Depends only on the global window.AwsSdk (the bundled AWS SDK v3).
-// No Vue, jQuery, or Angular in here.
+// No Vue, jQuery, or Angular present here.
 
 const { S3, IAM, STS, LibStorage, S3Presigner } = window.AwsSdk;
 
@@ -68,7 +68,7 @@ export function object2hrefvirt(bucket, key) {
 }
 
 // ---------------------------------------------------------------------------
-// AWS state: owns region + credentials, mints per-call clients
+// AWS state: owns region + credentials, completely new per-call clients
 // ---------------------------------------------------------------------------
 
 const ANON_CRED = { accessKeyId: 'anonymous', secretAccessKey: 'anonymous' };
@@ -121,6 +121,10 @@ export const awsState = {
         // "InvalidRequest: ... checksum for each part ... was missing"
         // error from S3. Reverting to WHEN_REQUIRED disables the default
         // per-part checksum and restores working multipart uploads.
+        // UPDATE: It seems that the CRC32 request checksums need to have 
+        // header: x-amz-checksum-crc32 added to the CORS configuration of
+        // the bucket. The code will be expanded to support both; WHEN_REQUIRED
+        // and default CRC32 request checksums in the next releases
         cfg.requestChecksumCalculation = 'WHEN_REQUIRED';
         cfg.responseChecksumValidation = 'WHEN_REQUIRED';
         const client = new S3.S3Client(cfg);
@@ -199,6 +203,7 @@ export async function getBucketCors(Bucket) {
 }
 
 // MFA: list devices then exchange for STS session credentials.
+// To be thouroughly tested
 export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 3600 }) {
     const iam = awsState.iam();
     const devices = await iam.send(new IAM.ListMFADevicesCommand({}));
@@ -310,6 +315,7 @@ async function deleteBatch(Bucket, keys) {
 
 // Stream a folder prefix: list one page (<=1000) and delete it before listing
 // the next, so we never hold more than a page of keys in memory.
+// Helps the performance
 async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal) {
     let ContinuationToken;
     let deleted = 0;

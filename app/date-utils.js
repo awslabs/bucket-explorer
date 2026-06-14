@@ -1,14 +1,16 @@
-// Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Tiny native date helpers replacing the legacy Moment.js dependency.
+// Native helpers replacing the legacy Moment.js dependency.
 // Uses the built-in Date and Intl.RelativeTimeFormat APIs -- no library.
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
-// Largest-unit relative time, e.g. "3 days ago", "in 2 hours". Future dates
-// are clamped to "now" to match the original Moment behaviour
-// (moment.min(moment(d), moment())).
+// Turns a date into human-friendly relative text using the biggest unit that
+// fits, e.g. "3 days ago" instead of "72 hours ago". The units below are
+// checked largest-first, and the first one the elapsed time reaches is used.
+// Dates in the future are treated as "now" so we never show eg. "in 2 hours"
+// (this should match how the old Moment.js code behaved).
 const UNITS = [
     ['year', 60 * 60 * 24 * 365],
     ['month', 60 * 60 * 24 * 30],
@@ -40,7 +42,7 @@ export function fromNow(input) {
     return '';
 }
 
-// Local timestamp formatted as 'YYYY-MM-DD HH:mm:ss'.
+// Local timestamp format: 'YYYY-MM-DD HH:mm:ss'.
 export function formatTimestamp(input) {
     if (!input) return '';
     const date = (input instanceof Date) ? input : new Date(input);

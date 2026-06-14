@@ -1,4 +1,4 @@
-// Copyright 2018-2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Copyright 2018-2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
 // Framework-agnostic helpers for collecting dropped/selected files, including

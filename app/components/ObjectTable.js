@@ -1,9 +1,9 @@
-// Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
 // Object table + breadcrumb. Replaces the AngularJS ViewController plus the
 // jQuery/DataTables table. Folders sort before objects; clicking a folder
-// navigates into it; clicking an object downloads it (pre-signed when
+// navigates into it; clicking an object downloads it or opens it (pre-signed when
 // authenticated, public URL when anonymous).
 
 import { state, navigateTo } from '../store.js';
