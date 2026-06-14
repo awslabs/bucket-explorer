@@ -42,20 +42,20 @@ export default {
         },
     },
     template: `
-    <div class="modal fade in" tabindex="-1" style="display:block;" v-if="show">
+    <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
       <div class="modal-dialog">
         <div class="modal-content">
           <form @submit.prevent="onSubmit">
             <div class="modal-header">
-              <button type="button" class="close" @click="$emit('close')">&times;</button>
               <h4 class="modal-title">S3 Explorer: New Folder</h4>
+              <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')"></button>
             </div>
             <div class="modal-body">
-              <div class="panel panel-default">
-                <div class="panel-body">
+              <div class="card">
+                <div class="card-body">
                   <p>Please enter the relative path of the S3 folder to add, for example folder-01 or wallpaper/animals/dogs</p>
                   <div class="input-group bottom-marg-10">
-                    <span class="input-group-addon">{{ viewPrefix }}</span>
+                    <span class="input-group-text">{{ viewPrefix }}</span>
                     <input v-model="entered" type="text" class="form-control" placeholder="folder"/>
                   </div>
                   <p v-if="entered">The new S3 folder will be {{ targetKey }}.</p>
@@ -64,7 +64,7 @@ export default {
               </div>
             </div>
             <div class="modal-footer">
-              <button type="button" class="btn btn-default" @click="$emit('close')">Cancel</button>
+              <button type="button" class="btn btn-secondary" @click="$emit('close')">Cancel</button>
               <button type="submit" class="btn btn-primary" :disabled="!entered || busy">
                 <i class="fa fa-folder-plus fa-lg"></i>&nbsp;<span v-if="!busy">Add Folder</span><span v-else>Adding...</span>
               </button>

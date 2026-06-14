@@ -93,19 +93,19 @@ export default {
             }
         },
         rowClass(row) {
-            if (row.status === 'done') return 'progress-bar-success';
-            if (row.status === 'error') return 'progress-bar-danger';
-            if (row.status === 'cancelled') return 'progress-bar-warning';
+            if (row.status === 'done') return 'bg-success';
+            if (row.status === 'error') return 'bg-danger';
+            if (row.status === 'cancelled') return 'bg-warning';
             return '';
         },
     },
     template: `
-    <div class="modal fade in" tabindex="-1" style="display:block;" v-if="show">
+    <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
       <div class="modal-dialog modal-lg">
         <div class="modal-content">
           <div class="modal-header">
-            <button type="button" class="close" @click="$emit('close')" :disabled="uploading">&times;</button>
             <h4 class="modal-title">Upload to:&nbsp;{{ title }}</h4>
+            <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')" :disabled="uploading"></button>
           </div>
           <div class="modal-body">
             <p>Please confirm that you want to upload the following files to S3.</p>
@@ -131,7 +131,7 @@ export default {
             </table>
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn btn-default" @click="onCancel">
+            <button type="button" class="btn btn-secondary" @click="onCancel">
               {{ uploading ? 'Cancel' : 'Close' }}
             </button>
             <button type="button" class="btn btn-primary" @click="onUpload" :disabled="uploading || completed || !rows.length">

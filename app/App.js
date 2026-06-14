@@ -67,37 +67,37 @@ export default {
     <div id="page-wrapper">
       <div class="row">
         <div class="col-lg-12">
-          <div class="panel panel-primary"
+          <div class="card"
                :class="{ dragover: dragover }"
                @dragover.prevent="dragover = true"
                @dragleave.prevent="dragover = false"
                @drop.prevent="onDrop">
 
-            <div class="panel-heading clearfix">
-              <div class="btn-group pull-left">
-                <div class="title pull-left">Amazon S3 Explorer (v3 alpha)&nbsp;</div>
+            <div class="card-header bg-primary text-white clearfix">
+              <div class="float-start">
+                <div class="title">Amazon S3 Explorer (v3 alpha)&nbsp;</div>
               </div>
-              <div class="pull-right" v-if="view.active">
+              <div class="float-end" v-if="view.active">
                 <div class="btn-group">
-                  <span class="btn fa fa-folder-plus fa-2x" title="New folder" style="cursor:pointer;"
+                  <span class="btn fa fa-folder-plus fa-2x text-white" title="New folder" style="cursor:pointer;"
                         @click="open('addfolder')"></span>
-                  <span class="btn fa fa-cloud-upload-alt fa-2x" title="Upload files" style="cursor:pointer;"
+                  <span class="btn fa fa-cloud-upload-alt fa-2x text-white" title="Upload files" style="cursor:pointer;"
                         @click="openUploadPicker()"></span>
-                  <span class="btn fa fa-trash-alt fa-2x" title="Delete selected" style="cursor:pointer;"
+                  <span class="btn fa fa-trash-alt fa-2x text-white" title="Delete selected" style="cursor:pointer;"
                         v-if="selectedCount" @click="open('trash')"></span>
-                  <span class="btn fa fa-info-circle fa-2x" title="Info" style="cursor:pointer;"
+                  <span class="btn fa fa-info-circle fa-2x text-white" title="Info" style="cursor:pointer;"
                         @click="open('info')"></span>
-                  <span class="btn fa fa-sync fa-2x" title="Refresh" style="cursor:pointer;"
+                  <span class="btn fa fa-sync fa-2x text-white" title="Refresh" style="cursor:pointer;"
                         @click="refreshNow()"></span>
-                  <span class="btn fa fa-sign-out-alt fa-2x" title="Sign out" style="cursor:pointer;"
+                  <span class="btn fa fa-sign-out-alt fa-2x text-white" title="Sign out" style="cursor:pointer;"
                         v-if="signedInOidc" @click="doSignOut()"></span>
-                  <span class="btn fa fa-cog fa-2x" title="Settings" style="cursor:pointer;"
+                  <span class="btn fa fa-cog fa-2x text-white" title="Settings" style="cursor:pointer;"
                         @click="open('settings')"></span>
                 </div>
               </div>
             </div>
 
-            <div class="panel-body">
+            <div class="card-body">
               <object-table v-if="view.active"></object-table>
               <p v-else class="text-muted">Use Settings to choose a bucket and credentials.</p>
             </div>
@@ -112,7 +112,7 @@ export default {
       <info-modal :show="modal==='info'" @close="close"></info-modal>
       <upload-modal :show="modal==='upload'" @close="close"></upload-modal>
       <trash-modal :show="modal==='trash'" @close="close"></trash-modal>
-      <div class="modal-backdrop fade in" v-if="anyModalOpen"></div>
+      <div class="modal-backdrop fade show" v-if="anyModalOpen"></div>
     </div>
     `,
 };

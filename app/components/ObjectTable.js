@@ -102,18 +102,18 @@ export default {
     template: `
     <div>
       <div class="clearfix" style="margin-bottom:8px;">
-        <ul id="breadcrumb" class="breadcrumb pull-left" style="margin-bottom:0;">
-          <li v-for="(c, i) in breadcrumbs" :key="i" :class="{ active: i === breadcrumbs.length - 1 }">
+        <ol id="breadcrumb" class="breadcrumb float-start" style="margin-bottom:0;">
+          <li v-for="(c, i) in breadcrumbs" :key="i" class="breadcrumb-item" :class="{ active: i === breadcrumbs.length - 1 }">
             <a v-if="i !== breadcrumbs.length - 1" href="#" @click.prevent="crumbClick(c)">{{ c.label }}</a>
             <span v-else>{{ c.label }}</span>
           </li>
-        </ul>
-        <div class="pull-right" style="padding-top:8px;">
+        </ol>
+        <div class="float-end" style="padding-top:4px;">
           <label style="font-weight:normal; margin-right:10px;">
             <input type="checkbox" v-model="hideFolders"/> Hide folders
           </label>
           <span v-if="view.loading" class="text-muted">Loading...&nbsp;</span>
-          <span class="badge" title="Object count"
+          <span class="badge bg-secondary" title="Object count"
                 v-text="view.selected.length ? (view.selected.length + ' of ' + view.objectCount) : view.objectCount"></span>
         </div>
       </div>

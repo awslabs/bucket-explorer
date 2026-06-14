@@ -46,18 +46,18 @@ export default {
         },
     },
     template: `
-    <div class="modal fade in" tabindex="-1" style="display:block;" v-if="show">
+    <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
       <div class="modal-dialog">
         <div class="modal-content">
           <div class="modal-header">
-            <button type="button" class="close" @click="$emit('close')">&times;</button>
             <h4 class="modal-title">S3 Explorer: Information</h4>
+            <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')"></button>
           </div>
           <div class="modal-body">
             <ul class="nav nav-tabs">
-              <li :class="{ active: tab==='about' }"><a href="#" @click.prevent="tab='about'">About</a></li>
-              <li :class="{ active: tab==='cors' }"><a href="#" @click.prevent="tab='cors'">CORS</a></li>
-              <li :class="{ active: tab==='policy' }"><a href="#" @click.prevent="tab='policy'">Bucket Policy</a></li>
+              <li class="nav-item"><a class="nav-link" :class="{ active: tab==='about' }" href="#" @click.prevent="tab='about'">About</a></li>
+              <li class="nav-item"><a class="nav-link" :class="{ active: tab==='cors' }" href="#" @click.prevent="tab='cors'">CORS</a></li>
+              <li class="nav-item"><a class="nav-link" :class="{ active: tab==='policy' }" href="#" @click.prevent="tab='policy'">Bucket Policy</a></li>
             </ul>
             <div class="tab-content" style="padding-top:10px;">
               <div v-if="tab==='about'">
@@ -75,7 +75,7 @@ export default {
             </div>
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn btn-default" @click="$emit('close')">Close</button>
+            <button type="button" class="btn btn-secondary" @click="$emit('close')">Close</button>
           </div>
         </div>
       </div>

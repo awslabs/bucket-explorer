@@ -57,12 +57,12 @@ export default {
         },
     },
     template: `
-    <div class="modal fade in" tabindex="-1" style="display:block;" v-if="show">
+    <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
       <div class="modal-dialog modal-lg">
         <div class="modal-content">
           <div class="modal-header">
-            <button type="button" class="close" @click="$emit('close')">&times;</button>
             <h4 class="modal-title">S3 Explorer: Delete {{ items.length }} object(s)</h4>
+            <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')"></button>
           </div>
           <div class="modal-body">
             <p>Please confirm that you want to delete the following from S3.
@@ -85,7 +85,7 @@ export default {
             <p v-if="deleting" class="text-muted">Deleted {{ progress }} so far...</p>
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn btn-default" @click="$emit('close')" :disabled="deleting">Cancel</button>
+            <button type="button" class="btn btn-secondary" @click="$emit('close')" :disabled="deleting">Cancel</button>
             <button type="button" class="btn btn-danger" @click="onDelete" :disabled="deleting || !items.length">
               <i class="fa fa-trash-alt fa-lg"></i>&nbsp;
               <span v-if="!deleting">Delete ({{ items.length }})</span><span v-else>Deleting...</span>
