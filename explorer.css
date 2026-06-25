@@ -21,8 +21,17 @@ td {
     font-family: "Open Sans", sans-serif;
 }
 
+.card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
 .title {
     padding: 6px 12px;
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.2;
 }
 
 .input-group-text {

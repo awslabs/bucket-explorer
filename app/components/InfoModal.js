@@ -50,7 +50,7 @@ export default {
       <div class="modal-dialog">
         <div class="modal-content">
           <div class="modal-header">
-            <h4 class="modal-title">S3 Explorer: Information</h4>
+            <h4 class="modal-title">Bucket Explorer: Information</h4>
             <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')"></button>
           </div>
           <div class="modal-body">
@@ -61,7 +61,7 @@ export default {
             </ul>
             <div class="tab-content" style="padding-top:10px;">
               <div v-if="tab==='about'">
-                <p>Amazon S3 Explorer uses the AWS SDK for JavaScript in the browser to view the contents of an S3 bucket.</p>
+                <p>Bucket Explorer uses the AWS SDK for JavaScript in the browser to view the contents of an S3 bucket.</p>
                 <p>To upload files, drag &amp; drop them onto the table. To delete, select rows with the checkboxes and click the trash icon.</p>
               </div>
               <div v-if="tab==='cors'">

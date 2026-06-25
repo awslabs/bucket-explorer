@@ -89,7 +89,7 @@ export default {
           <form @submit.prevent="onSubmit">
             <fieldset>
               <div class="modal-header">
-                <h4 class="modal-title">S3 Explorer: Settings</h4>
+                <h4 class="modal-title">Bucket Explorer: Settings</h4>
               </div>
               <div class="modal-body">
 
