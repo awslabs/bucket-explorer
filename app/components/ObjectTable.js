@@ -3,12 +3,12 @@
 //
 // Object table + breadcrumb. Replaces the AngularJS ViewController plus the
 // jQuery/DataTables table. Folders sort before objects; clicking a folder
-// navigates into it; clicking an object downloads it or opens it (pre-signed when
-// authenticated, public URL when anonymous).
+// navigates into it; clicking an object downloads it via a short-lived
+// pre-signed URL.
 
 import { state, navigateTo } from '../store.js';
 import {
-    awsState, object2hrefvirt, getSignedDownloadUrl, bytesToSize,
+    getSignedDownloadUrl, bytesToSize,
     fullpath2filename, prefix2folder, fullpath2pathname, mapStorage, normalizeAwsError,
 } from '../s3-service.js';
 import { fromNow, formatTimestamp } from '../date-utils.js';
@@ -84,10 +84,6 @@ export default {
             }
         },
         async download(row) {
-            if (awsState.isAnonymous()) {
-                window.open(object2hrefvirt(state.view.bucket, row.key), '_blank', 'noopener,noreferrer');
-                return;
-            }
             try {
                 const url = await getSignedDownloadUrl(state.view.bucket, row.key, 15);
                 window.open(url, '_blank', 'noopener,noreferrer');
