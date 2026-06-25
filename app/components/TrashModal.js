@@ -61,7 +61,7 @@ export default {
       <div class="modal-dialog modal-lg">
         <div class="modal-content">
           <div class="modal-header">
-            <h4 class="modal-title">S3 Explorer: Delete {{ items.length }} object(s)</h4>
+            <h4 class="modal-title">Bucket Explorer: Delete {{ items.length }} object(s)</h4>
             <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')"></button>
           </div>
           <div class="modal-body">

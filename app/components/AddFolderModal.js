@@ -47,7 +47,7 @@ export default {
         <div class="modal-content">
           <form @submit.prevent="onSubmit">
             <div class="modal-header">
-              <h4 class="modal-title">S3 Explorer: New Folder</h4>
+              <h4 class="modal-title">Bucket Explorer: New Folder</h4>
               <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')"></button>
             </div>
             <div class="modal-body">

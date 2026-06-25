@@ -73,9 +73,9 @@ export default {
                @dragleave.prevent="dragover = false"
                @drop.prevent="onDrop">
 
-            <div class="card-header bg-primary text-white clearfix">
+            <div class="card-header bg-primary text-white">
               <div class="float-start">
-                <div class="title">Amazon S3 Explorer (v3 alpha)&nbsp;</div>
+                <div class="title">Bucket Explorer</div>
               </div>
               <div class="float-end" v-if="view.active">
                 <div class="btn-group">
