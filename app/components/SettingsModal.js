@@ -4,7 +4,7 @@
 // Settings modal: region, bucket, authentication mode, OIDC sign-in.
 // Replaces the AngularJS SettingsController + the ng-show/ng-hide markup.
 // Conditional credential fields use v-if (not v-show) so hidden required
-// inputs never block submission -- the same fix we made in the Angular app.
+// inputs never block submission.
 
 import { state, applySettings, signInWithOidc } from '../store.js';
 
@@ -54,7 +54,6 @@ export default {
             const s = this.settings;
             const bucket = s.selected_bucket || s.entered_bucket;
             if (!bucket) return false;
-            if (s.auth === 'anon') return true;
             if (s.auth === 'oidc') return this.oidc.signedIn;
             if (!s.cred.accessKeyId || !s.cred.secretAccessKey) return false;
             if (s.auth === 'temp' && !s.cred.sessionToken) return false;
@@ -118,7 +117,6 @@ export default {
                     <div class="input-group bottom-marg-10">
                       <span class="input-group-text">Authentication</span>
                       <select class="form-select" v-model="settings.auth">
-                        <option value="anon">Public Bucket (no authentication needed)</option>
                         <option value="auth">Private Bucket (I have AWS credentials)</option>
                         <option value="temp">Private Bucket (I have temporary AWS credentials)</option>
                         <option value="oidc" v-if="settings.oidcEnabled">Private Bucket (Sign in with OIDC)</option>
@@ -136,12 +134,12 @@ export default {
                       <span v-if="oidc.expiresAt && !oidc.error" class="text-muted">&nbsp;Expires {{ oidc.expiresAt }}</span>
                     </div>
 
-                    <div class="input-group bottom-marg-10" v-if="settings.auth!=='anon'">
+                    <div class="input-group bottom-marg-10">
                       <span class="input-group-text">Access Key ID</span>
                       <input v-model="settings.cred.accessKeyId" type="text" class="form-control"
                              :disabled="settings.auth==='oidc'" placeholder="access key id"/>
                     </div>
-                    <div class="input-group bottom-marg-10" v-if="settings.auth!=='anon'">
+                    <div class="input-group bottom-marg-10">
                       <span class="input-group-text">Secret Access Key</span>
                       <input v-model="settings.cred.secretAccessKey" type="password" class="form-control"
                              :disabled="settings.auth==='oidc'" placeholder="secret access key"/>

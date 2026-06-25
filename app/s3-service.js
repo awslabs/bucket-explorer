@@ -61,46 +61,24 @@ export function stripLeadTrailSlash(s) {
     return s.replace(/^\/+/g, '').replace(/\/+$/g, '');
 }
 
-// Virtual-hosted-style URL, ex: https://mybucket1.s3.amazonaws.com/key
-export function object2hrefvirt(bucket, key) {
-    const enckey = key.split('/').map(x => encodeURIComponent(x)).join('/');
-    return `${document.location.protocol}//${bucket}.s3.amazonaws.com/${enckey}`;
-}
-
 // ---------------------------------------------------------------------------
 // AWS state: owns region + credentials, completely new per-call clients
 // ---------------------------------------------------------------------------
-
-const ANON_CRED = { accessKeyId: 'anonymous', secretAccessKey: 'anonymous' };
+//
+// Anonymous / public-bucket access has been removed: every client is built
+// with real credentials (raw IAM keys, temporary session credentials, MFA
+// session credentials, or OIDC-derived credentials).
 
 let _region = 'us-east-1';
-let _credentials = null; // null => anonymous
+let _credentials = null; // null until the user provides/obtains credentials
 let _systemClockOffset = 0;
 
 function buildClientConfig() {
     const cfg = { region: _region || 'us-east-1', systemClockOffset: _systemClockOffset };
     if (_credentials && _credentials.accessKeyId) {
         cfg.credentials = _credentials;
-        return { cfg, anonymous: false };
     }
-    cfg.credentials = ANON_CRED;
-    return { cfg, anonymous: true };
-}
-
-function attachAnonMiddleware(client) {
-    // v3 has no makeUnauthenticatedRequest. To talk to public buckets we feed
-    // placeholder credentials (so the signer is satisfied) then strip the
-    // Authorization header in a finalize-step middleware before sending.
-    client.middlewareStack.add(
-        (next) => async (args) => {
-            if (args.request && args.request.headers) {
-                delete args.request.headers.authorization;
-                delete args.request.headers.Authorization;
-            }
-            return next(args);
-        },
-        { step: 'finalizeRequest', name: 'stripAuthHeader' },
-    );
+    return cfg;
 }
 
 export const awsState = {
@@ -112,32 +90,27 @@ export const awsState = {
     },
     setSystemClockOffset(offset) { _systemClockOffset = offset; },
     getRegion() { return _region; },
-    isAnonymous() { return _credentials === null; },
     s3() {
-        const { cfg, anonymous } = buildClientConfig();
+        const cfg = buildClientConfig();
         // The AWS SDK (>= late-2024 releases) defaults to adding CRC32
         // request checksums (requestChecksumCalculation = WHEN_SUPPORTED).
         // For browser multipart uploads via lib-storage this produces an
         // "InvalidRequest: ... checksum for each part ... was missing"
         // error from S3. Reverting to WHEN_REQUIRED disables the default
         // per-part checksum and restores working multipart uploads.
-        // UPDATE: It seems that the CRC32 request checksums need to have 
+        // UPDATE: It seems that the CRC32 request checksums need to have
         // header: x-amz-checksum-crc32 added to the CORS configuration of
         // the bucket. The code will be expanded to support both; WHEN_REQUIRED
         // and default CRC32 request checksums in the next releases
         cfg.requestChecksumCalculation = 'WHEN_REQUIRED';
         cfg.responseChecksumValidation = 'WHEN_REQUIRED';
-        const client = new S3.S3Client(cfg);
-        if (anonymous) attachAnonMiddleware(client);
-        return client;
+        return new S3.S3Client(cfg);
     },
     iam() {
-        const { cfg } = buildClientConfig();
-        return new IAM.IAMClient(cfg);
+        return new IAM.IAMClient(buildClientConfig());
     },
     sts() {
-        const { cfg } = buildClientConfig();
-        return new STS.STSClient(cfg);
+        return new STS.STSClient(buildClientConfig());
     },
 };
 

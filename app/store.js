@@ -19,7 +19,7 @@ import {
 export const state = reactive({
     // Settings as chosen in the Settings modal.
     settings: {
-        auth: 'anon', // 'anon' | 'auth' | 'temp' | 'oidc'
+        auth: 'auth', // 'auth' | 'temp' | 'oidc'
         region: '',
         bucket: '',
         entered_bucket: '',
@@ -128,11 +128,10 @@ export async function applySettings() {
     s.selected_bucket = s.bucket;
     s.entered_bucket = '';
 
-    // Credentials: OIDC and temp both produce session-token creds; anon clears.
-    let credentials = null;
-    if (s.auth === 'anon') {
-        credentials = null;
-    } else if (s.auth === 'auth' && s.mfa.use === 'yes') {
+    // Credentials: OIDC and temp both produce session-token creds; MFA
+    // exchanges raw keys for a session token. There is no anonymous path.
+    let credentials;
+    if (s.auth === 'auth' && s.mfa.use === 'yes') {
         credentials = await getMfaSessionCredentials({ tokenCode: s.mfa.code });
     } else {
         credentials = {
@@ -155,7 +154,7 @@ export async function applySettings() {
 export function signOut() {
     awsState.update({ region: 'us-east-1', credentials: null });
     state.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
-    state.settings.auth = 'anon';
+    state.settings.auth = 'auth';
     state.settings.bucket = '';
     state.settings.entered_bucket = '';
     state.settings.selected_bucket = state.settings.buckets[0] || '';
