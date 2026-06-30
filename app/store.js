@@ -52,6 +52,10 @@ export const state = reactive({
 
     // Files staged for upload (raw File objects, possibly with .fullPath).
     upload: { files: [] },
+
+    // Objects/folders selected for download (rows captured when the
+    // Download modal is opened): array of { key, isFolder, size }.
+    download: { objects: [] },
 });
 
 // ---------------------------------------------------------------------------

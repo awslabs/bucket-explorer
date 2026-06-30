@@ -158,10 +158,18 @@ export async function correctClockSkew(Bucket) {
     }
 }
 
-// Build a pre-signed GET URL for downloading a private object.
-export async function getSignedDownloadUrl(Bucket, Key, expiresIn = 15) {
+// Build a pre-signed GET URL.. Pass `attachmentFilename` to have S3 return a Content-Disposition: attachment
+// header, which forces the browser to download the object rather than
+// opening it
+// Necessary for the cross-origin native-download path, where
+// the `download` attribute is ignored.
+export async function getSignedDownloadUrl(Bucket, Key, expiresIn = 15, { attachmentFilename } = {}) {
     const s3 = awsState.s3();
-    return S3Presigner.getSignedUrl(s3, new S3.GetObjectCommand({ Bucket, Key }), { expiresIn });
+    const params = { Bucket, Key };
+    if (attachmentFilename) {
+        params.ResponseContentDisposition = `attachment; filename="${attachmentFilename.replace(/"/g, '')}"`;
+    }
+    return S3Presigner.getSignedUrl(s3, new S3.GetObjectCommand(params), { expiresIn });
 }
 
 // Bucket info: policy + CORS (each may legitimately not exist).
@@ -342,4 +350,118 @@ export async function deleteObjects({ Bucket, objects, delimiter, onProgress }) 
     }
     await flush();
     return total;
+}
+
+// ---------------------------------------------------------------------------
+// Download selected objects or folders
+//   - Chromium based browsers (Chrome,Edge,Opera) use File System Access API
+//     This streasm each object straight to a user-chosen directory with progress.
+//     It works even for 30GB files - tested.
+//   - Other browsers (Firefox/Safari): native browser download per object via
+//     a pre-signed attachment URL. 
+//     Works for huge files as well (tested with 30GB), but progress shows in
+//     the browser's own download UI, not in app itself.
+// ---------------------------------------------------------------------------
+
+// Return True when the writable File System Access API is available (Chromium). 
+// Used to determine between the native download mechanism or streamed download with custom progress bar.
+export function downloadSupportsFileSystem() {
+    return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+}
+
+// Recursively lists every object under a selected prefix (no delimiter)
+// It skips zero-byte folder keys (those ending in '/'). 
+// Returns [{ key, size }], paginating with retry.
+export async function listAllUnderPrefix(Bucket, Prefix) {
+    const out = [];
+    let ContinuationToken;
+    do {
+        const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
+            Bucket, Prefix, ContinuationToken,
+        });
+        for (const o of (data.Contents || [])) {
+            if (o.Key.endsWith('/')) continue; // folder placeholder
+            out.push({ key: o.Key, size: o.Size });
+        }
+        ContinuationToken = data.IsTruncated ? data.NextContinuationToken : undefined;
+    } while (ContinuationToken);
+    return out;
+}
+
+// Flatmap that sh*t - Kidding :)
+// Expand a selection of { key, isFolder, size } rows into a flat and deduplicated
+// list of objects { key, size }. 
+export async function expandSelectionToObjects({ Bucket, objects }) {
+    const result = [];
+    const seen = new Set();
+    const add = (key, size) => {
+        if (seen.has(key)) return;
+        seen.add(key);
+        result.push({ key, size });
+    };
+    for (const obj of objects) {
+        if (isfolder(obj.key)) {
+            const found = await listAllUnderPrefix(Bucket, obj.key);
+            for (const f of found) add(f.key, f.size);
+        } else {
+            add(obj.key, obj.size);
+        }
+    }
+    return result;
+}
+
+// Produce safe filename for the native-download
+// path (folder/sub/file.txt -> folder_sub_file.txt).
+export function key2filename(key) {
+    return key.replace(/\/+$/g, '').split('/').filter(Boolean).join('_') || 'download';
+}
+
+// Stream an object from S3 into a provided WritableStream (e.g. a File System
+// Access API writable), reporting progress via onProgress(loaded, total).
+// pipeTo honors backpressure, so nothing will be buffered in memory.
+// Giving potentially ability to have "unlimited" object size. 
+// `signal` (AbortSignal) cancels the transfer.
+export async function streamObjectToWritable({ Bucket, Key, size, writable, onProgress, signal, expiresIn = 3600 }) {
+    const url = await getSignedDownloadUrl(Bucket, Key, expiresIn);
+    const resp = await fetch(url, { signal });
+    if (!resp.ok) {
+        const err = new Error(`Download failed (HTTP ${resp.status})`);
+        err.statusCode = resp.status;
+        throw err;
+    }
+    const total = (typeof size === 'number' && size) || Number(resp.headers.get('content-length')) || 0;
+    let loaded = 0;
+    const meter = new TransformStream({
+        transform(chunk, controller) {
+            loaded += chunk.byteLength;
+            if (onProgress) onProgress(loaded, total);
+            controller.enqueue(chunk);
+        },
+    });
+    if (resp.body && resp.body.pipeThrough) {
+        await resp.body.pipeThrough(meter).pipeTo(writable, { signal });
+        return;
+    }
+    // Edge case: if no readable body stream write it at once.
+    const writer = writable.getWriter();
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    await writer.write(buf);
+    await writer.close();
+    if (onProgress) onProgress(buf.length, buf.length || total);
+}
+
+// Trigger a browser-native download of an object via a pre-signed URL with a
+// forced attachment disposition. 
+// We are using this where File System Access API isn't provided/supported. 
+// The browser handles the transfer (and its progress) - normal behavior.
+export async function nativeDownloadObject(Bucket, Key, expiresIn = 3600) {
+    const filename = key2filename(Key);
+    const url = await getSignedDownloadUrl(Bucket, Key, expiresIn, { attachmentFilename: filename });
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
 }
