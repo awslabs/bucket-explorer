@@ -13,15 +13,16 @@ import AddFolderModal from './components/AddFolderModal.js';
 import InfoModal from './components/InfoModal.js';
 import UploadModal from './components/UploadModal.js';
 import TrashModal from './components/TrashModal.js';
+import DownloadModal from './components/DownloadModal.js';
 
 export default {
     components: {
-        SettingsModal, ObjectTable, AddFolderModal, InfoModal, UploadModal, TrashModal,
+        SettingsModal, ObjectTable, AddFolderModal, InfoModal, UploadModal, TrashModal, DownloadModal,
     },
     data() {
         return {
             state,
-            modal: null, // 'settings' | 'addfolder' | 'info' | 'upload' | 'trash' | null
+            modal: null, // 'settings' | 'addfolder' | 'info' | 'upload' | 'trash' | 'download' | null
             dragover: false,
         };
     },
@@ -44,6 +45,11 @@ export default {
         },
         openUploadPicker() {
             this.$refs.fileInput.click();
+        },
+        openDownload() {
+            const selected = state.view.objects.filter((o) => state.view.selected.includes(o.key));
+            state.download.objects = selected;
+            this.open('download');
         },
         onFilePicked(e) {
             const files = Array.from(e.target.files || []);
@@ -83,6 +89,8 @@ export default {
                         @click="open('addfolder')"></span>
                   <span class="btn fa fa-cloud-upload-alt fa-2x text-white" title="Upload files" style="cursor:pointer;"
                         @click="openUploadPicker()"></span>
+                  <span class="btn fa fa-download fa-2x text-white" title="Download selected" style="cursor:pointer;"
+                        v-if="selectedCount" @click="openDownload()"></span>
                   <span class="btn fa fa-trash-alt fa-2x text-white" title="Delete selected" style="cursor:pointer;"
                         v-if="selectedCount" @click="open('trash')"></span>
                   <span class="btn fa fa-info-circle fa-2x text-white" title="Info" style="cursor:pointer;"
@@ -112,6 +120,7 @@ export default {
       <info-modal :show="modal==='info'" @close="close"></info-modal>
       <upload-modal :show="modal==='upload'" @close="close"></upload-modal>
       <trash-modal :show="modal==='trash'" @close="close"></trash-modal>
+      <download-modal :show="modal==='download'" @close="close"></download-modal>
       <div class="modal-backdrop fade show" v-if="anyModalOpen"></div>
     </div>
     `,
