@@ -33,7 +33,11 @@ export default {
         selectedCount() { return state.view.selected.length; },
     },
     mounted() {
-        this.modal = 'settings'; // open Settings on first load
+        // Open Settings on first load, unless a persisted session was already
+        // restored (in which case the bucket view will appear).
+        if (!state.view.active) {
+            this.modal = 'settings';
+        }
     },
     methods: {
         open(name) { this.modal = name; },
