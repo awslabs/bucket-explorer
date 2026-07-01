@@ -199,6 +199,7 @@ export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 36
         accessKeyId: out.Credentials.AccessKeyId,
         secretAccessKey: out.Credentials.SecretAccessKey,
         sessionToken: out.Credentials.SessionToken,
+        expiration: out.Credentials.Expiration || null,
     };
 }
 
@@ -358,19 +359,19 @@ export async function deleteObjects({ Bucket, objects, delimiter, onProgress }) 
 //     This streasm each object straight to a user-chosen directory with progress.
 //     It works even for 30GB files - tested.
 //   - Other browsers (Firefox/Safari): native browser download per object via
-//     a pre-signed attachment URL. 
+//     a pre-signed attachment URL.
 //     Works for huge files as well (tested with 30GB), but progress shows in
 //     the browser's own download UI, not in app itself.
 // ---------------------------------------------------------------------------
 
-// Return True when the writable File System Access API is available (Chromium). 
+// Return True when the writable File System Access API is available (Chromium).
 // Used to determine between the native download mechanism or streamed download with custom progress bar.
 export function downloadSupportsFileSystem() {
     return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
 }
 
 // Recursively lists every object under a selected prefix (no delimiter)
-// It skips zero-byte folder keys (those ending in '/'). 
+// It skips zero-byte folder keys (those ending in '/').
 // Returns [{ key, size }], paginating with retry.
 export async function listAllUnderPrefix(Bucket, Prefix) {
     const out = [];
@@ -390,7 +391,7 @@ export async function listAllUnderPrefix(Bucket, Prefix) {
 
 // Flatmap that sh*t - Kidding :)
 // Expand a selection of { key, isFolder, size } rows into a flat and deduplicated
-// list of objects { key, size }. 
+// list of objects { key, size }.
 export async function expandSelectionToObjects({ Bucket, objects }) {
     const result = [];
     const seen = new Set();
@@ -419,7 +420,7 @@ export function key2filename(key) {
 // Stream an object from S3 into a provided WritableStream (e.g. a File System
 // Access API writable), reporting progress via onProgress(loaded, total).
 // pipeTo honors backpressure, so nothing will be buffered in memory.
-// Giving potentially ability to have "unlimited" object size. 
+// Giving potentially ability to have "unlimited" object size.
 // `signal` (AbortSignal) cancels the transfer.
 export async function streamObjectToWritable({ Bucket, Key, size, writable, onProgress, signal, expiresIn = 3600 }) {
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn);
@@ -451,8 +452,8 @@ export async function streamObjectToWritable({ Bucket, Key, size, writable, onPr
 }
 
 // Trigger a browser-native download of an object via a pre-signed URL with a
-// forced attachment disposition. 
-// We are using this where File System Access API isn't provided/supported. 
+// forced attachment disposition.
+// We are using this where File System Access API isn't provided/supported.
 // The browser handles the transfer (and its progress) - normal behavior.
 export async function nativeDownloadObject(Bucket, Key, expiresIn = 3600) {
     const filename = key2filename(Key);

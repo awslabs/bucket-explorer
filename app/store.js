@@ -59,6 +59,19 @@ export const state = reactive({
 });
 
 // ---------------------------------------------------------------------------
+// Session persistence (optional; controlled by "persist-session" in config)
+// ---------------------------------------------------------------------------
+
+const SESSION_KEY = 'bucket-explorer.session';
+let _persistSession = false;
+// The credentials actually applied to the SDK. For MFA these are STS session
+// credentials, distinct from the raw keys typed into the form. 
+// We persist ephemeral keys, never the raw long-lived keys.
+let _activeCredentials = null;
+let _activeExpiresAt = null;
+let _activeOidc = false;
+
+// ---------------------------------------------------------------------------
 // OIDC config + sign-in
 // ---------------------------------------------------------------------------
 
@@ -70,6 +83,7 @@ export async function loadOidcConfig() {
         if (!cfg || !cfg.idp || !cfg.aws) return;
         state.oidcConfig = cfg;
         state.settings.oidcEnabled = true;
+        _persistSession = cfg['persist-session'] === true;
         if (cfg.aws.region && !state.settings.region) {
             state.settings.region = cfg.aws.region;
         }
@@ -135,8 +149,19 @@ export async function applySettings() {
     // Credentials: OIDC and temp both produce session-token creds; MFA
     // exchanges raw keys for a session token. There is no anonymous path.
     let credentials;
+    let expiresAt = state.oidc.expiresAt || null;
     if (s.auth === 'auth' && s.mfa.use === 'yes') {
-        credentials = await getMfaSessionCredentials({ tokenCode: s.mfa.code });
+        const mfa = await getMfaSessionCredentials({ tokenCode: s.mfa.code });
+        credentials = {
+            accessKeyId: mfa.accessKeyId,
+            secretAccessKey: mfa.secretAccessKey,
+            sessionToken: mfa.sessionToken,
+        };
+        // Capture the STS expiry so a persisted MFA session is subject to the
+        // same client-side expiry as OIDC sessions.
+        if (mfa.expiration) {
+            expiresAt = new Date(mfa.expiration).toISOString();
+        }
     } else {
         credentials = {
             accessKeyId: s.cred.accessKeyId,
@@ -146,6 +171,12 @@ export async function applySettings() {
     }
 
     awsState.update({ region: s.region, credentials });
+
+    // Remember the applied credentials for session persistence (these are the
+    // STS session creds for MFA, not the raw form keys).
+    _activeCredentials = credentials;
+    _activeExpiresAt = expiresAt;
+    _activeOidc = state.oidc.signedIn;
 
     if (!_skewCorrected) {
         await correctClockSkew(s.bucket);
@@ -169,6 +200,104 @@ export function signOut() {
     state.view.selected = [];
     state.view.bucket = null;
     state.view.prefix = '';
+    _activeCredentials = null;
+    _activeExpiresAt = null;
+    _activeOidc = false;
+    clearSession();
+}
+
+// ---------------------------------------------------------------------------
+// Session persistence helpers
+// ---------------------------------------------------------------------------
+
+// Persist the active session to sessionStorage so a reload does not require
+// re-authentication. 
+// - Only kicks in when "persist-session" is set to "true" in app config,
+// - Only temporary (session-token) credentials -- raw long-lived IAM keys are never written to storage.
+function saveSession() {
+    if (!_persistSession) return;
+    if (!_activeCredentials || !_activeCredentials.sessionToken || !state.settings.bucket) {
+        clearSession();
+        return;
+    }
+    const s = state.settings;
+    const blob = {
+        v: 1,
+        region: s.region,
+        bucket: s.bucket,
+        buckets: s.buckets,
+        auth: s.auth,
+        delimiter: s.delimiter,
+        prefix: s.prefix || '',
+        cred: {
+            accessKeyId: _activeCredentials.accessKeyId,
+            secretAccessKey: _activeCredentials.secretAccessKey,
+            sessionToken: _activeCredentials.sessionToken,
+        },
+        oidc: _activeOidc,
+        expiresAt: _activeExpiresAt,
+    };
+    try {
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(blob));
+    } catch {
+        // Storage unavailable/full -> skip persistence silently.
+    }
+}
+
+// Try to restore a persisted session on startup. 
+// Returns "true" if a non-expired session
+// was restored and the view was refreshed.
+export async function restoreSession() {
+    if (!_persistSession) return false;
+    let blob = null;
+    try {
+        blob = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+    } catch {
+        blob = null;
+    }
+    if (!blob || !blob.cred || !blob.cred.sessionToken || !blob.bucket) return false;
+    if (blob.expiresAt && Date.parse(blob.expiresAt) <= Date.now()) {
+        clearSession();
+        return false;
+    }
+
+    const s = state.settings;
+    s.region = blob.region || s.region;
+    s.bucket = blob.bucket;
+    s.selected_bucket = blob.bucket;
+    s.buckets = blob.buckets || [];
+    s.auth = blob.auth || 'auth';
+    s.delimiter = blob.delimiter || '/';
+    s.prefix = blob.prefix || '';
+    s.cred = {
+        accessKeyId: blob.cred.accessKeyId,
+        secretAccessKey: blob.cred.secretAccessKey,
+        sessionToken: blob.cred.sessionToken,
+    };
+
+    _activeCredentials = { ...s.cred };
+    _activeExpiresAt = blob.expiresAt || null;
+    _activeOidc = !!blob.oidc;
+    if (blob.oidc) {
+        state.oidc.signedIn = true;
+        state.oidc.expiresAt = blob.expiresAt || null;
+    }
+
+    awsState.update({ region: s.region, credentials: s.cred });
+    if (!_skewCorrected) {
+        await correctClockSkew(s.bucket);
+        _skewCorrected = true;
+    }
+    await refresh();
+    return true;
+}
+
+function clearSession() {
+    try {
+        sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+        // ignore
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -234,5 +363,6 @@ export async function refresh() {
         state.view.error = normalizeAwsError(err);
     } finally {
         state.view.loading = false;
+        saveSession();
     }
 }

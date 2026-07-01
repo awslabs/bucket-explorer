@@ -12,5 +12,7 @@
     "region": "us-east-1",
     "roleArn": "arn:aws:iam::111122223333:role/S3BrowserUser",
     "durationSeconds": 3600
-  }
+  },
+  "_comment-persist": "When true, the temporary AWS credentials obtained after sign-in are cached in sessionStorage so a page reload does not require re-authentication. The cache is per-tab, cleared when the tab closes or on sign-out, and respects the credential expiry. Only session-token (STS) credentials are cached -- raw long-lived IAM keys are never stored. Default false.",
+  "persist-session": false
 }
