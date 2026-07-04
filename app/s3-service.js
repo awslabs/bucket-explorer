@@ -203,6 +203,22 @@ export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 36
     };
 }
 
+// Non-MFA STS session credentials: exchange the long-lived IAM keys currently
+// applied to awsState for temporary session credentials via GetSessionToken.
+// Persists an IAM-key login as short-lived, expiring credentials rather
+// than writing the raw long-lived IAM credentials to the session storage. 
+// No DurationSeconds is sent, so STS applies its default.
+export async function getSessionToken() {
+    const sts = awsState.sts();
+    const out = await sts.send(new STS.GetSessionTokenCommand({}));
+    return {
+        accessKeyId: out.Credentials.AccessKeyId,
+        secretAccessKey: out.Credentials.SecretAccessKey,
+        sessionToken: out.Credentials.SessionToken,
+        expiration: out.Credentials.Expiration || null,
+    };
+}
+
 // OIDC: exchange a web identity token for temporary credentials.
 export async function assumeRoleWithWebIdentity({ roleArn, webIdentityToken, sessionName, durationSeconds = 3600 }) {
     const sts = awsState.sts();

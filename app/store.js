@@ -11,6 +11,7 @@ import {
     listObjectsPage,
     correctClockSkew,
     getMfaSessionCredentials,
+    getSessionToken,
     assumeRoleWithWebIdentity,
     normalizeAwsError,
     isfolder,
@@ -34,6 +35,10 @@ export const state = reactive({
 
     // OIDC sign-in transient state.
     oidc: { busy: false, signedIn: false, error: null, expiresAt: null },
+
+    // True when a session is present in session storage. Drives the
+    // "sign out" button: with no persisted session there is nothing to clear.
+    sessionPersisted: false,
 
     // The live view.
     view: {
@@ -65,7 +70,7 @@ export const state = reactive({
 const SESSION_KEY = 'bucket-explorer.session';
 let _persistSession = false;
 // The credentials actually applied to the SDK. For MFA these are STS session
-// credentials, distinct from the raw keys typed into the form. 
+// credentials, distinct from the raw keys typed into the form.
 // We persist ephemeral keys, never the raw long-lived keys.
 let _activeCredentials = null;
 let _activeExpiresAt = null;
@@ -168,6 +173,30 @@ export async function applySettings() {
             secretAccessKey: s.cred.secretAccessKey,
             ...(s.cred.sessionToken ? { sessionToken: s.cred.sessionToken } : {}),
         };
+        // IAM-key login (auth mode, no MFA, no session token): when session
+        // persistence is enabled, exchange the long-lived keys for temporary
+        // STS credentials via GetSessionToken. 
+        // The exchange is controlled by persist-session setting; with it set to false, 
+        // the raw keys are used directly.
+        if (_persistSession && s.auth === 'auth' && s.mfa.use !== 'yes' && !credentials.sessionToken) {
+            // Apply the raw keys first so the GetSessionToken call is signed.
+            awsState.update({ region: s.region, credentials });
+            try {
+                const sess = await getSessionToken();
+                credentials = {
+                    accessKeyId: sess.accessKeyId,
+                    secretAccessKey: sess.secretAccessKey,
+                    sessionToken: sess.sessionToken,
+                };
+                if (sess.expiration) {
+                    expiresAt = new Date(sess.expiration).toISOString();
+                }
+            } catch {
+                // GetSessionToken unavailable/denied -> keep the raw keys for
+                // the live session. They carry no session token, so saveSession
+                // will not persist them.
+            }
+        }
     }
 
     awsState.update({ region: s.region, credentials });
@@ -211,11 +240,11 @@ export function signOut() {
 // ---------------------------------------------------------------------------
 
 // Persist the active session to sessionStorage so a reload does not require
-// re-authentication. 
+// re-authentication.
 // - Only kicks in when "persist-session" is set to "true" in app config,
 // - Only temporary (session-token) credentials -- raw long-lived IAM keys are never written to storage.
 function saveSession() {
-    if (!_persistSession) return;
+    if (!_persistSession) { state.sessionPersisted = false; return; }
     if (!_activeCredentials || !_activeCredentials.sessionToken || !state.settings.bucket) {
         clearSession();
         return;
@@ -239,12 +268,14 @@ function saveSession() {
     };
     try {
         sessionStorage.setItem(SESSION_KEY, JSON.stringify(blob));
+        state.sessionPersisted = true;
     } catch {
         // Storage unavailable/full -> skip persistence silently.
+        state.sessionPersisted = false;
     }
 }
 
-// Try to restore a persisted session on startup. 
+// Try to restore a persisted session on startup.
 // Returns "true" if a non-expired session
 // was restored and the view was refreshed.
 export async function restoreSession() {
@@ -298,6 +329,7 @@ function clearSession() {
     } catch {
         // ignore
     }
+    state.sessionPersisted = false;
 }
 
 // ---------------------------------------------------------------------------

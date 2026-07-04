@@ -28,7 +28,7 @@ export default {
     },
     computed: {
         view() { return state.view; },
-        signedInOidc() { return state.oidc.signedIn; },
+        hasPersistedSession() { return state.sessionPersisted; },
         anyModalOpen() { return this.modal !== null; },
         selectedCount() { return state.view.selected.length; },
     },
@@ -102,7 +102,7 @@ export default {
                   <span class="btn fa fa-sync fa-2x text-white" title="Refresh" style="cursor:pointer;"
                         @click="refreshNow()"></span>
                   <span class="btn fa fa-sign-out-alt fa-2x text-white" title="Sign out" style="cursor:pointer;"
-                        v-if="signedInOidc" @click="doSignOut()"></span>
+                        v-if="hasPersistedSession" @click="doSignOut()"></span>
                   <span class="btn fa fa-cog fa-2x text-white" title="Settings" style="cursor:pointer;"
                         @click="open('settings')"></span>
                 </div>
