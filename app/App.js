@@ -50,6 +50,9 @@ export default {
         openUploadPicker() {
             this.$refs.fileInput.click();
         },
+        openFolderPicker() {
+            this.$refs.folderInput.click();
+        },
         openDownload() {
             const selected = state.view.objects.filter((o) => state.view.selected.includes(o.key));
             state.download.objects = selected;
@@ -57,6 +60,19 @@ export default {
         },
         onFilePicked(e) {
             const files = Array.from(e.target.files || []);
+            if (files.length) {
+                state.upload.files = files;
+                this.open('upload');
+            }
+            e.target.value = '';
+        },
+        onFolderPicked(e) {
+            const files = Array.from(e.target.files || []);
+            // Mirror the drag/drop path by storing it as fullPath
+            // so the upload preserves folder structure.
+            files.forEach((f) => {
+                if (!f.fullPath && f.webkitRelativePath) f.fullPath = f.webkitRelativePath;
+            });
             if (files.length) {
                 state.upload.files = files;
                 this.open('upload');
@@ -93,6 +109,8 @@ export default {
                         @click="open('addfolder')"></span>
                   <span class="btn fa fa-cloud-upload-alt fa-2x text-white" title="Upload files" style="cursor:pointer;"
                         @click="openUploadPicker()"></span>
+                  <span class="btn fa fa-folder-open fa-2x text-white" title="Upload folder" style="cursor:pointer;"
+                        @click="openFolderPicker()"></span>
                   <span class="btn fa fa-download fa-2x text-white" title="Download selected" style="cursor:pointer;"
                         v-if="selectedCount" @click="openDownload()"></span>
                   <span class="btn fa fa-trash-alt fa-2x text-white" title="Delete selected" style="cursor:pointer;"
@@ -118,6 +136,7 @@ export default {
       </div>
 
       <input ref="fileInput" type="file" multiple style="display:none;" @change="onFilePicked"/>
+      <input ref="folderInput" type="file" webkitdirectory multiple style="display:none;" @change="onFolderPicked"/>
 
       <settings-modal :show="modal==='settings'" @close="close"></settings-modal>
       <add-folder-modal :show="modal==='addfolder'" @close="close"></add-folder-modal>
