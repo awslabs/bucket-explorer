@@ -206,7 +206,7 @@ export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 36
 // Non-MFA STS session credentials: exchange the long-lived IAM keys currently
 // applied to awsState for temporary session credentials via GetSessionToken.
 // Persists an IAM-key login as short-lived, expiring credentials rather
-// than writing the raw long-lived IAM credentials to the session storage. 
+// than writing the raw long-lived IAM credentials to the session storage.
 // No DurationSeconds is sent, so STS applies its default.
 export async function getSessionToken() {
     const sts = awsState.sts();

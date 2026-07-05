@@ -175,8 +175,8 @@ export async function applySettings() {
         };
         // IAM-key login (auth mode, no MFA, no session token): when session
         // persistence is enabled, exchange the long-lived keys for temporary
-        // STS credentials via GetSessionToken. 
-        // The exchange is controlled by persist-session setting; with it set to false, 
+        // STS credentials via GetSessionToken.
+        // The exchange is controlled by persist-session setting; with it set to false,
         // the raw keys are used directly.
         if (_persistSession && s.auth === 'auth' && s.mfa.use !== 'yes' && !credentials.sessionToken) {
             // Apply the raw keys first so the GetSessionToken call is signed.
