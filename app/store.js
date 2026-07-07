@@ -164,10 +164,15 @@ export async function applySettings() {
 
     // Credentials: OIDC and temp both produce session-token creds; MFA
     // exchanges raw keys for a session token. There is no anonymous path.
+    // durationSeconds (from config.json, shared with the OIDC path) sets the
+    // MFA/IAM STS session lifetime; undefined -> STS default.
+    const cfgDuration = (state.oidcConfig && state.oidcConfig.aws)
+        ? state.oidcConfig.aws.durationSeconds
+        : undefined;
     let credentials;
     let expiresAt = state.oidc.expiresAt || null;
     if (s.auth === 'auth' && s.mfa.use === 'yes') {
-        const mfa = await getMfaSessionCredentials({ tokenCode: s.mfa.code });
+        const mfa = await getMfaSessionCredentials({ tokenCode: s.mfa.code, durationSeconds: cfgDuration });
         credentials = {
             accessKeyId: mfa.accessKeyId,
             secretAccessKey: mfa.secretAccessKey,
@@ -193,7 +198,7 @@ export async function applySettings() {
             // Apply the raw keys first so the GetSessionToken call is signed.
             awsState.update({ region: s.region, credentials });
             try {
-                const sess = await getSessionToken();
+                const sess = await getSessionToken({ durationSeconds: cfgDuration });
                 credentials = {
                     accessKeyId: sess.accessKeyId,
                     secretAccessKey: sess.secretAccessKey,
