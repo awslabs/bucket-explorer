@@ -40,6 +40,11 @@ export const state = reactive({
     // "sign out" button: with no persisted session there is nothing to clear.
     sessionPersisted: false,
 
+    // Active session's credential expiry is driving the timer and
+    // pre-upload warning; it is "null" when the session has no expiry
+    sessionExpiresAt: null,
+    clock: Date.now(),
+
     // The live view.
     view: {
         active: false, // becomes true once a bucket has been queried
@@ -62,6 +67,12 @@ export const state = reactive({
     // Download modal is opened): array of { key, isFolder, size }.
     download: { objects: [] },
 });
+
+// Set 1s interval so the session countdown (timer, pre-upload warning)
+// stays live. Browser-only.
+if (typeof window !== 'undefined') {
+    setInterval(() => { state.clock = Date.now(); }, 1000);
+}
 
 // ---------------------------------------------------------------------------
 // Session persistence (optional; controlled by "persist-session" in config)
@@ -153,10 +164,15 @@ export async function applySettings() {
 
     // Credentials: OIDC and temp both produce session-token creds; MFA
     // exchanges raw keys for a session token. There is no anonymous path.
+    // durationSeconds (from config.json, shared with the OIDC path) sets the
+    // MFA/IAM STS session lifetime; undefined -> STS default.
+    const cfgDuration = (state.oidcConfig && state.oidcConfig.aws)
+        ? state.oidcConfig.aws.durationSeconds
+        : undefined;
     let credentials;
     let expiresAt = state.oidc.expiresAt || null;
     if (s.auth === 'auth' && s.mfa.use === 'yes') {
-        const mfa = await getMfaSessionCredentials({ tokenCode: s.mfa.code });
+        const mfa = await getMfaSessionCredentials({ tokenCode: s.mfa.code, durationSeconds: cfgDuration });
         credentials = {
             accessKeyId: mfa.accessKeyId,
             secretAccessKey: mfa.secretAccessKey,
@@ -182,7 +198,7 @@ export async function applySettings() {
             // Apply the raw keys first so the GetSessionToken call is signed.
             awsState.update({ region: s.region, credentials });
             try {
-                const sess = await getSessionToken();
+                const sess = await getSessionToken({ durationSeconds: cfgDuration });
                 credentials = {
                     accessKeyId: sess.accessKeyId,
                     secretAccessKey: sess.secretAccessKey,
@@ -206,6 +222,7 @@ export async function applySettings() {
     _activeCredentials = credentials;
     _activeExpiresAt = expiresAt;
     _activeOidc = state.oidc.signedIn;
+    state.sessionExpiresAt = expiresAt;
 
     if (!_skewCorrected) {
         await correctClockSkew(s.bucket);
@@ -232,6 +249,7 @@ export function signOut() {
     _activeCredentials = null;
     _activeExpiresAt = null;
     _activeOidc = false;
+    state.sessionExpiresAt = null;
     clearSession();
 }
 
@@ -309,6 +327,7 @@ export async function restoreSession() {
     _activeCredentials = { ...s.cred };
     _activeExpiresAt = blob.expiresAt || null;
     _activeOidc = !!blob.oidc;
+    state.sessionExpiresAt = blob.expiresAt || null;
     if (blob.oidc) {
         state.oidc.signedIn = true;
         state.oidc.expiresAt = blob.expiresAt || null;
@@ -320,7 +339,60 @@ export async function restoreSession() {
         _skewCorrected = true;
     }
     await refresh();
+
+    // The client-side expiry guard above can still pass while the credentials
+    // are already rejected server-side (clock skew, or a session stored without
+    // an expiry).
+    // In that case refresh() leaves an auth error in the view -- discard the stall
+    // session and fall-back to the Settings modal instead of showing the user
+    // an error screen.
+    if (isAuthError(state.view.error)) {
+        clearSession();
+        discardRestoredSession();
+        return false;
+    }
     return true;
+}
+
+// STS/S3 error codes meaning the credentials themselves are invalid or expired
+// (in contrast to AccessDenied where creadentials are valid, but without permission,
+// which mustn't discard the session).
+const AUTH_ERROR_CODES = new Set([
+    'ExpiredToken',
+    'ExpiredTokenException',
+    'TokenRefreshRequired',
+    'RequestExpired',
+    'InvalidToken',
+    'InvalidAccessKeyId',
+    'InvalidClientTokenId',
+    'SignatureDoesNotMatch',
+    'AuthFailure',
+    'UnrecognizedClientException',
+    'CredentialsError',
+]);
+
+function isAuthError(err) {
+    if (!err) return false;
+    return AUTH_ERROR_CODES.has(err.code) || AUTH_ERROR_CODES.has(err.name);
+}
+
+// Roll back the transient state populated by a failed restore so the app boots
+// cleanly into the Settings modal (App.mounted opens it when view.active is
+// false).
+// Region/bucket/buckets are preserved.
+function discardRestoredSession() {
+    state.view.active = false;
+    state.view.error = null;
+    state.view.bucket = null;
+    state.view.prefix = '';
+    state.view.objects = [];
+    state.view.objectCount = 0;
+    state.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
+    state.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
+    _activeCredentials = null;
+    _activeExpiresAt = null;
+    _activeOidc = false;
+    state.sessionExpiresAt = null;
 }
 
 function clearSession() {

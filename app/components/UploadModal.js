@@ -19,6 +19,26 @@ export default {
     computed: {
         prefix() { return state.view.prefix || ''; },
         title() { return `${state.view.bucket}/${this.prefix}`; },
+        // Remaining ms on the active session (null when it has no expiry).
+        sessionRemainingMs() {
+            if (!state.sessionExpiresAt) return null;
+            const exp = Date.parse(state.sessionExpiresAt);
+            return Number.isNaN(exp) ? null : exp - state.clock;
+        },
+        // Warn before uploading when the session will expire soon (< 30 min): a
+        // long upload that crosses expiry fails partway with ExpiredToken and
+        // can leave orphaned multipart parts.
+        sessionWarn() {
+            const ms = this.sessionRemainingMs;
+            return ms !== null && ms <= 30 * 60 * 1000;
+        },
+        sessionWarnText() {
+            const ms = this.sessionRemainingMs;
+            if (ms === null) return '';
+            if (ms <= 0) return 'Your session has expired. Renew it (sign out and back in) before uploading.';
+            const mins = Math.max(1, Math.round(ms / 60000));
+            return `Your session expires in about ${mins} min. A large upload may not finish and can fail partway, consider renewing your session first.`;
+        },
     },
     watch: {
         show(open) {
@@ -108,6 +128,9 @@ export default {
             <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')" :disabled="uploading"></button>
           </div>
           <div class="modal-body">
+            <div v-if="sessionWarn" class="alert alert-warning" role="alert" style="margin-bottom:12px;">
+              <i class="fa fa-exclamation-triangle"></i>&nbsp;{{ sessionWarnText }}
+            </div>
             <p>Please confirm that you want to upload the following files to S3.</p>
             <table class="table table-bordered table-hover table-striped">
               <thead>
