@@ -334,7 +334,60 @@ export async function restoreSession() {
         _skewCorrected = true;
     }
     await refresh();
+
+    // The client-side expiry guard above can still pass while the credentials
+    // are already rejected server-side (clock skew, or a session stored without
+    // an expiry).
+    // In that case refresh() leaves an auth error in the view -- discard the stall
+    // session and fall-back to the Settings modal instead of showing the user
+    // an error screen.
+    if (isAuthError(state.view.error)) {
+        clearSession();
+        discardRestoredSession();
+        return false;
+    }
     return true;
+}
+
+// STS/S3 error codes meaning the credentials themselves are invalid or expired
+// (in contrast to AccessDenied where creadentials are valid, but without permission,
+// which mustn't discard the session).
+const AUTH_ERROR_CODES = new Set([
+    'ExpiredToken',
+    'ExpiredTokenException',
+    'TokenRefreshRequired',
+    'RequestExpired',
+    'InvalidToken',
+    'InvalidAccessKeyId',
+    'InvalidClientTokenId',
+    'SignatureDoesNotMatch',
+    'AuthFailure',
+    'UnrecognizedClientException',
+    'CredentialsError',
+]);
+
+function isAuthError(err) {
+    if (!err) return false;
+    return AUTH_ERROR_CODES.has(err.code) || AUTH_ERROR_CODES.has(err.name);
+}
+
+// Roll back the transient state populated by a failed restore so the app boots
+// cleanly into the Settings modal (App.mounted opens it when view.active is
+// false).
+// Region/bucket/buckets are preserved.
+function discardRestoredSession() {
+    state.view.active = false;
+    state.view.error = null;
+    state.view.bucket = null;
+    state.view.prefix = '';
+    state.view.objects = [];
+    state.view.objectCount = 0;
+    state.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
+    state.oidc = { busy: false, signedIn: false, error: null, expiresAt: null };
+    _activeCredentials = null;
+    _activeExpiresAt = null;
+    _activeOidc = false;
+    state.sessionExpiresAt = null;
 }
 
 function clearSession() {
