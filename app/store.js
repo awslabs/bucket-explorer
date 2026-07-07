@@ -40,6 +40,11 @@ export const state = reactive({
     // "sign out" button: with no persisted session there is nothing to clear.
     sessionPersisted: false,
 
+    // Active session's credential expiry is driving the timer and
+    // pre-upload warning; it is "null" when the session has no expiry
+    sessionExpiresAt: null,
+    clock: Date.now(),
+
     // The live view.
     view: {
         active: false, // becomes true once a bucket has been queried
@@ -62,6 +67,12 @@ export const state = reactive({
     // Download modal is opened): array of { key, isFolder, size }.
     download: { objects: [] },
 });
+
+// Set 1s interval so the session countdown (timer, pre-upload warning)
+// stays live. Browser-only.
+if (typeof window !== 'undefined') {
+    setInterval(() => { state.clock = Date.now(); }, 1000);
+}
 
 // ---------------------------------------------------------------------------
 // Session persistence (optional; controlled by "persist-session" in config)
@@ -206,6 +217,7 @@ export async function applySettings() {
     _activeCredentials = credentials;
     _activeExpiresAt = expiresAt;
     _activeOidc = state.oidc.signedIn;
+    state.sessionExpiresAt = expiresAt;
 
     if (!_skewCorrected) {
         await correctClockSkew(s.bucket);
@@ -232,6 +244,7 @@ export function signOut() {
     _activeCredentials = null;
     _activeExpiresAt = null;
     _activeOidc = false;
+    state.sessionExpiresAt = null;
     clearSession();
 }
 
@@ -309,6 +322,7 @@ export async function restoreSession() {
     _activeCredentials = { ...s.cred };
     _activeExpiresAt = blob.expiresAt || null;
     _activeOidc = !!blob.oidc;
+    state.sessionExpiresAt = blob.expiresAt || null;
     if (blob.oidc) {
         state.oidc.signedIn = true;
         state.oidc.expiresAt = blob.expiresAt || null;

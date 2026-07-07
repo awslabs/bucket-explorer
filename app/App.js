@@ -31,6 +31,32 @@ export default {
         hasPersistedSession() { return state.sessionPersisted; },
         anyModalOpen() { return this.modal !== null; },
         selectedCount() { return state.view.selected.length; },
+        // Session countdown: ms until the active credentials expire (null when
+        // the session has no expiry, e.g. raw IAM keys -> the badge is hidden).
+        sessionRemainingMs() {
+            if (!state.sessionExpiresAt) return null;
+            const exp = Date.parse(state.sessionExpiresAt);
+            return Number.isNaN(exp) ? null : exp - state.clock;
+        },
+        sessionTimerLabel() {
+            const ms = this.sessionRemainingMs;
+            if (ms === null) return '';
+            if (ms <= 0) return 'Session expired';
+            const s = Math.floor(ms / 1000);
+            const h = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const sec = s % 60;
+            const pad = (n) => String(n).padStart(2, '0');
+            const t = h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+            return `Session ${t}`;
+        },
+        sessionTimerClass() {
+            const ms = this.sessionRemainingMs;
+            if (ms === null) return '';
+            if (ms <= 15 * 60 * 1000) return 'bg-danger'; // < 15 min: red
+            if (ms <= 30 * 60 * 1000) return 'bg-warning text-dark'; // < 30 min: amber
+            return 'bg-light text-dark';
+        },
     },
     mounted() {
         // Open Settings on first load, unless a persisted session was already
@@ -104,6 +130,10 @@ export default {
                 <div class="title">Bucket Explorer</div>
               </div>
               <div class="float-end" v-if="view.active">
+                <span v-if="sessionTimerLabel" class="badge align-middle" :class="sessionTimerClass"
+                      style="margin-right:8px;" title="Time until your session credentials expire">
+                  {{ sessionTimerLabel }}
+                </span>
                 <div class="btn-group">
                   <span class="btn fa fa-folder-plus fa-2x text-white" title="New folder" style="cursor:pointer;"
                         @click="open('addfolder')"></span>
