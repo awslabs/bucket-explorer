@@ -6,6 +6,7 @@
 // deployment to S3.
 import { build } from "esbuild";
 import { access, copyFile, cp, mkdir, rm, stat } from "node:fs/promises";
+import { OPTIONAL_LIBS, updateFile as updateThirdPartyNotices, stripMarkersInFile } from "./scripts/generate-third-party-licenses.mjs";
 
 await mkdir("vendor", { recursive: true });
 
@@ -43,11 +44,26 @@ const requiredFiles = [
     ["oidc-client.js", "dist/oidc-client.js"],
     ["callback.html", "dist/callback.html"],
     [bundlePath, "dist/vendor/aws-sdk-bundle.js"],
+    // Third-party notices ship next to the code they cover.
+    ["THIRD-PARTY-LICENSES", "dist/THIRD-PARTY-LICENSES"],
 ];
 
 for (const [src, dest] of requiredFiles) {
     await copyFile(src, dest);
 }
+
+// Regenerate the optional-library notices in the shipped file so they match
+// what THIS build actually distributes. Today Vue/Bootstrap/Font Awesome are
+// all CDN-loaded, so OPTIONAL_LIBS keeps them in "cdn" mode and this is a no-op
+// relative to the committed file. When the CDN/bundle toggle is implemented,
+// derive each library's mode from the deploy config here (and bundle/copy the
+// corresponding assets in the block above); a "bundle" entry then embeds that
+// library's license text, read from node_modules, into Section 2.
+updateThirdPartyNotices("dist/THIRD-PARTY-LICENSES", OPTIONAL_LIBS);
+// The shipped notices don't need the generator's internal anchors; strip them
+// so dist/THIRD-PARTY-LICENSES reads cleanly. The committed source keeps its
+// markers so it can still be regenerated in place.
+stripMarkersInFile("dist/THIRD-PARTY-LICENSES");
 
 // The Vue app source (ES modules, no build step) is copied as-is.
 await cp("app", "dist/app", { recursive: true });
