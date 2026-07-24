@@ -1,0 +1,386 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+============================================
+
+Bucket Explorer is licensed under the Apache License,
+Version 2.0 (see the LICENSE file in this repository).
+
+License obligations attach to code that is REDISTRIBUTED (a copy shipped in this
+repository / in dist/), not to code that is merely referenced over the network.
+This file therefore has two kinds of entries:
+
+  - Always-bundled code (Section 1): the AWS SDK, compiled by esbuild into
+    vendor/aws-sdk-bundle.js, which is committed and shipped in dist/. Because
+    the build uses esbuild's legalComments: "none", the upstream inline license
+    comments are stripped from the bundle, so those notices are reproduced here.
+  - Optional libraries (Sections 2 and 3): Vue, Bootstrap and Font Awesome can
+    each be either served from a CDN (referenced, not redistributed -> Section 3)
+    or bundled / self-hosted (redistributed -> Section 2, full license text
+    embedded). Which one applies depends on the build configuration.
+
+CONTENTS
+  Section 1 - Always bundled: packages in vendor/aws-sdk-bundle.js + license texts
+  Section 2 - Optional libraries BUNDLED in this build (redistributed)
+  Section 3 - Optional libraries served from a CDN in this build (not redistributed)
+
+Sections 2 and 3 are produced by scripts/generate-third-party-licenses.mjs and
+reflect the libraries actually shipped by THIS build. Do not edit the text
+between the OPTIONAL-LIBRARY markers by hand.
+
+Package versions in Section 1 are those resolved in package.json /
+package-lock.json and enumerated from the esbuild bundle inputs.
+
+================================================================================
+SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
+================================================================================
+
+--------------------------------------------------------------------------------
+1.1 Packages (36)
+--------------------------------------------------------------------------------
+
+* @aws-crypto/crc32 @ 5.2.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/crc32
+
+* @aws-crypto/crc32c @ 5.2.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/crc32c
+
+* @aws-crypto/sha1-browser @ 5.2.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/sha1-browser
+
+* @aws-crypto/sha256-browser @ 5.2.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/sha256-browser
+
+* @aws-crypto/sha256-js @ 5.2.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/sha256-js
+
+* @aws-crypto/supports-web-crypto @ 5.2.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/supports-web-crypto
+
+* @aws-crypto/util @ 5.2.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/util
+
+* @aws-sdk/checksums @ 3.1000.5
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/checksums
+
+* @aws-sdk/client-iam @ 3.1068.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-iam
+
+* @aws-sdk/client-s3 @ 3.1068.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-s3
+
+* @aws-sdk/client-sts @ 3.1068.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-sts
+
+* @aws-sdk/core @ 3.974.20
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/core
+
+* @aws-sdk/lib-storage @ 3.1068.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/lib/lib-storage
+
+* @aws-sdk/middleware-flexible-checksums @ 3.974.30
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/middleware-flexible-checksums
+
+* @aws-sdk/middleware-sdk-s3 @ 3.972.51
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/middleware-sdk-s3
+
+* @aws-sdk/s3-request-presigner @ 3.1068.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/s3-request-presigner
+
+* @aws-sdk/signature-v4-multi-region @ 3.996.34
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/signature-v4-multi-region
+
+* @aws-sdk/util-locate-window @ 3.965.5
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/util-locate-window
+
+* @aws-sdk/xml-builder @ 3.972.29
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/xml-builder
+
+* @smithy/core @ 3.24.7
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/core
+
+* @smithy/fetch-http-handler @ 5.4.7
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/fetch-http-handler
+
+* @smithy/signature-v4 @ 5.4.7
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/signature-v4
+
+* @smithy/types @ 4.14.4
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/types
+
+* @smithy/util-utf8 @ 2.3.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/util-utf8
+
+* base64-js @ 1.5.1
+  License:   MIT
+  Copyright: Copyright (c) 2014 Jameson Little
+  Homepage:  https://github.com/beatgammit/base64-js
+
+* bowser @ 2.14.1
+  License:   MIT
+  Copyright: Copyright 2015 Dustin Diaz
+  Homepage:  https://github.com/bowser-js/bowser
+
+* buffer @ 5.6.0
+  License:   MIT
+  Copyright: Copyright (c) Feross Aboukhadijeh, and other contributors
+  Homepage:  https://github.com/feross/buffer
+
+* events @ 3.3.0
+  License:   MIT
+  Copyright: Copyright (c) Joyent, Inc. and other Node contributors
+  Homepage:  https://github.com/Gozala/events
+
+* ieee754 @ 1.2.1
+  License:   BSD-3-Clause
+  Copyright: Copyright 2008 Fair Oaks Labs, Inc.
+  Homepage:  https://github.com/feross/ieee754
+
+* inherits @ 2.0.4
+  License:   ISC
+  Copyright: Copyright (c) Isaac Z. Schlueter
+  Homepage:  https://github.com/isaacs/inherits
+
+* readable-stream @ 3.6.2
+  License:   MIT
+  Copyright: Copyright Node.js contributors. All rights reserved.
+  Homepage:  https://github.com/nodejs/readable-stream
+
+* safe-buffer @ 5.2.1
+  License:   MIT
+  Copyright: Copyright (c) Feross Aboukhadijeh
+  Homepage:  https://github.com/feross/safe-buffer
+
+* stream-browserify @ 3.0.0
+  License:   MIT
+  Copyright: Copyright (c) James Halliday
+  Homepage:  https://github.com/browserify/stream-browserify
+
+* string_decoder @ 1.3.0
+  License:   MIT
+  Copyright: Copyright Node.js contributors. All rights reserved.
+  Homepage:  https://github.com/nodejs/string_decoder
+
+* tslib @ 2.8.1
+  License:   0BSD
+  Copyright: Copyright (c) Microsoft Corporation
+  Homepage:  https://www.typescriptlang.org/
+
+* util-deprecate @ 1.0.2
+  License:   MIT
+  Copyright: Copyright (c) 2014 Nathan Rajlich
+  Homepage:  https://github.com/TooTallNate/util-deprecate
+
+--------------------------------------------------------------------------------
+1.2 License texts
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+Apache License, Version 2.0
+--------------------------------------------------------------------------------
+The following bundled packages are licensed under the Apache License, Version
+2.0:
+
+  @aws-crypto/crc32, @aws-crypto/crc32c, @aws-crypto/sha1-browser,
+  @aws-crypto/sha256-browser, @aws-crypto/sha256-js,
+  @aws-crypto/supports-web-crypto, @aws-crypto/util, @aws-sdk/checksums,
+  @aws-sdk/client-iam, @aws-sdk/client-s3, @aws-sdk/client-sts, @aws-sdk/core,
+  @aws-sdk/lib-storage, @aws-sdk/middleware-flexible-checksums,
+  @aws-sdk/middleware-sdk-s3, @aws-sdk/s3-request-presigner,
+  @aws-sdk/signature-v4-multi-region, @aws-sdk/util-locate-window,
+  @aws-sdk/xml-builder, @smithy/core, @smithy/fetch-http-handler,
+  @smithy/signature-v4, @smithy/types, @smithy/util-utf8
+
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+these files except in compliance with the License. You may obtain a copy of the
+License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+
+The complete text of the Apache License, Version 2.0 is reproduced in the
+LICENSE file at the root of this repository.
+
+--------------------------------------------------------------------------------
+MIT License
+--------------------------------------------------------------------------------
+Applies to: base64-js, bowser, buffer, events, readable-stream, safe-buffer,
+stream-browserify, string_decoder, util-deprecate. The copyright holder for each
+package is listed in Section 1.1.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+BSD 3-Clause License
+--------------------------------------------------------------------------------
+Applies to: ieee754.
+
+Copyright 2008 Fair Oaks Labs, Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
+OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
+IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+ISC License
+--------------------------------------------------------------------------------
+Applies to: inherits (Copyright (c) Isaac Z. Schlueter).
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+--------------------------------------------------------------------------------
+BSD Zero Clause License (0BSD)
+--------------------------------------------------------------------------------
+Applies to: tslib (Copyright (c) Microsoft Corporation).
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+>>> BEGIN OPTIONAL-LIBRARY NOTICES (generated by scripts/generate-third-party-licenses.mjs -- do not edit by hand) >>>
+
+================================================================================
+SECTION 2 - Optional libraries bundled in this build (redistributed)
+================================================================================
+
+(No optional libraries are bundled in this build -- all are served from the
+CDN; see Section 3. When a library is switched to "bundle" mode its code is
+shipped in dist/ and its full license text is reproduced here.)
+
+================================================================================
+SECTION 3 - Optional libraries served from CDN in this build (not redistributed)
+================================================================================
+
+The following libraries are loaded by the browser from a CDN at runtime (see
+the import map and <link> tags in index.html). Their code is NOT included in
+dist/; they are listed for attribution and completeness. If you self-host any
+of them instead, switch it to "bundle" mode so its license text is embedded
+above.
+
+* Vue @ 3.5.13
+  License:   MIT
+  Copyright: Copyright (c) 2013-present, Yuxi (Evan) You and Vue contributors
+  Homepage:  https://github.com/vuejs/core
+  Loaded:    import map -> https://cdnjs.cloudflare.com/ajax/libs/vue/3.5.13/vue.esm-browser.prod.js
+
+* Bootstrap @ 5.3.3
+  License:   MIT
+  Copyright: Copyright (c) 2011-2024 The Bootstrap Authors
+  Homepage:  https://github.com/twbs/bootstrap
+  Loaded:    <link> -> https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css
+
+* Font Awesome Free @ 6.7.2
+  License:   Icons: CC BY 4.0 | Fonts: SIL OFL 1.1 | Code: MIT
+  Copyright: Copyright (c) Fonticons, Inc.
+  Homepage:  https://fontawesome.com/license/free
+  Loaded:    <link> -> https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css
+
+<<< END OPTIONAL-LIBRARY NOTICES <<<
+
+================================================================================
+End of third-party notices.
+================================================================================
