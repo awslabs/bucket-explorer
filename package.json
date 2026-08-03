@@ -6,7 +6,9 @@
   "scripts": {
     "lint": "eslint app",
     "build": "node build.mjs",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build:bundled": "node build.mjs --bundle",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "test:licenses": "node scripts/test-third-party-licenses.mjs"
   },
   "keywords": [],
   "author": "",
@@ -20,8 +22,11 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.3",
+    "@fortawesome/fontawesome-free": "6.7.2",
+    "bootstrap": "5.3.3",
     "esbuild": "0.28.1",
     "eslint": "^9.39.3",
-    "globals": "^17.4.0"
+    "globals": "^17.4.0",
+    "vue": "3.5.13"
   }
 }

@@ -5,8 +5,30 @@
 // vendor/aws-sdk-bundle.js) into a clean `dist/` directory ready for
 // deployment to S3.
 import { build } from "esbuild";
-import { access, copyFile, cp, mkdir, rm, stat } from "node:fs/promises";
-import { OPTIONAL_LIBS, updateFile as updateThirdPartyNotices, stripMarkersInFile } from "./scripts/generate-third-party-licenses.mjs";
+import { access, copyFile, cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { updateFile as updateThirdPartyNotices, stripMarkersInFile } from "./scripts/generate-third-party-licenses.mjs";
+import { OPTIONAL_LIBS } from "./optional-libs.mjs";
+
+// Deploy mode for the optional browser libraries. Default is CDN (Vue,
+// Bootstrap and Font Awesome loaded from a CDN, as index.html ships). Pass
+// `--bundle` to self-host them all into dist/, or `--bundle=vue,bootstrap` to
+// select specific ones.
+const bundleArg = process.argv.find((a) => a === "--bundle" || a.startsWith("--bundle="));
+const knownKeys = new Set(OPTIONAL_LIBS.map((l) => l.key));
+let bundleKeys = [];
+if (bundleArg === "--bundle") {
+    bundleKeys = [...knownKeys];
+} else if (bundleArg) {
+    bundleKeys = bundleArg.slice("--bundle=".length).split(",").map((s) => s.trim()).filter(Boolean);
+}
+for (const k of bundleKeys) {
+    if (!knownKeys.has(k)) {
+        throw new Error(`Unknown --bundle library "${k}"; known: ${[...knownKeys].join(", ")}`);
+    }
+}
+const optionalLibs = OPTIONAL_LIBS.map((l) => ({ ...l, mode: bundleKeys.includes(l.key) ? "bundle" : "cdn" }));
+const bundledLibs = optionalLibs.filter((l) => l.mode === "bundle");
 
 await mkdir("vendor", { recursive: true });
 
@@ -52,14 +74,51 @@ for (const [src, dest] of requiredFiles) {
     await copyFile(src, dest);
 }
 
+// When --bundle is used, vendor the selected optional libraries into dist/ and
+// repoint index.html at the local copies. The default (CDN) needs none of this.
+for (const lib of bundledLibs) {
+    // Guard: the installed asset must match the version index.html / optional-libs
+    // expect, so the served files and the notices stay consistent.
+    const installed = JSON.parse(await readFile(`node_modules/${lib.npmPackage}/package.json`, "utf8")).version;
+    if (installed !== lib.version) {
+        throw new Error(
+            `${lib.npmPackage} is ${installed} in node_modules but optional-libs.mjs expects ` +
+            `${lib.version}; install the matching version before a bundled build.`);
+    }
+    for (const asset of lib.assets) {
+        const dest = `dist/${asset.to}`;
+        await mkdir(path.dirname(dest), { recursive: true });
+        if (asset.dir) {
+            await cp(`node_modules/${asset.from}`, dest, { recursive: true });
+        } else {
+            await copyFile(`node_modules/${asset.from}`, dest);
+        }
+    }
+}
+if (bundledLibs.length > 0) {
+    let html = await readFile("dist/index.html", "utf8");
+    for (const lib of bundledLibs) {
+        for (const rule of lib.html) {
+            if (!html.includes(rule.find)) {
+                // Cosmetic rules (e.g. comment wording) are best-effort; only
+                // functional references (import map, <link>) must be present.
+                if (rule.optional) continue;
+                throw new Error(`Cannot repoint ${lib.title}: expected reference not found in index.html.`);
+            }
+            html = html.replace(rule.find, rule.replace);
+        }
+    }
+    await writeFile("dist/index.html", html);
+    console.log(`Bundled optional libraries into dist/: ${bundledLibs.map((l) => l.key).join(", ")}.`);
+} else {
+    console.log("Optional libraries served from CDN (default).");
+}
+
 // Regenerate the optional-library notices in the shipped file so they match
-// what THIS build actually distributes. Today Vue/Bootstrap/Font Awesome are
-// all CDN-loaded, so OPTIONAL_LIBS keeps them in "cdn" mode and this is a no-op
-// relative to the committed file. When the CDN/bundle toggle is implemented,
-// derive each library's mode from the deploy config here (and bundle/copy the
-// corresponding assets in the block above); a "bundle" entry then embeds that
-// library's license text, read from node_modules, into Section 2.
-updateThirdPartyNotices("dist/THIRD-PARTY-LICENSES", OPTIONAL_LIBS);
+// what THIS build distributes: CDN entries get an attribution line only,
+// bundled entries embed their license text (read from node_modules) in
+// Section 2.
+updateThirdPartyNotices("dist/THIRD-PARTY-LICENSES", optionalLibs);
 // The shipped notices don't need the generator's internal anchors; strip them
 // so dist/THIRD-PARTY-LICENSES reads cleanly. The committed source keeps its
 // markers so it can still be regenerated in place.
