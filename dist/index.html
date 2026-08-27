@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<!--
+Copyright 2018-2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: Apache-2.0
+
+Vue 3 rewrite of the AWS JavaScript S3 Explorer, branded "Bucket Explorer".
+No build step:
+Vue is loaded as an ES module from a CDN via the import map below, and the
+AWS SDK bundle / OIDC client are loaded as classic globals first.
+-->
+<html lang="en">
+
+<head>
+    <title>Bucket Explorer</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="shortcut icon" href="https://aws.amazon.com/favicon.ico">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" integrity="sha512-jnSuA4Ss2PkkikSOLtYs8BlYIeeIK1h99ty4YfvRPAlzr377vr3CXDb7sb7eEEBYjDtcYj+AjBH3FLv5uSJuXg==" crossorigin="anonymous" referrerpolicy="no-referrer">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" integrity="sha512-Evv84Mr4kqVGRNSgIGL/F/aIDqQb7xQ2vcrdIwxfjThSH8CSR7PBEakCr51Ck+w+/U6swU2Im1vVX0SVk9ABhg==" crossorigin="anonymous" referrerpolicy="no-referrer">
+    <link rel="stylesheet" href="explorer.css">
+</head>
+
+<body>
+    <div id="app"></div>
+
+    <!-- Classic global libraries loaded before the Vue module. -->
+    <script src="vendor/aws-sdk-bundle.js"></script>
+    <script src="oidc-client.js"></script>
+
+    <!-- Vue 3 as an ES module from CDN; no build step. -->
+    <script type="importmap">
+    {
+      "imports": {
+        "vue": "https://cdnjs.cloudflare.com/ajax/libs/vue/3.5.13/vue.esm-browser.prod.js"
+      }
+    }
+    </script>
+    <script type="module" src="app/main.js"></script>
+</body>
+
+</html>

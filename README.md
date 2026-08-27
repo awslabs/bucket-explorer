@@ -1,365 +1,194 @@
-# AWS JavaScript S3 Explorer (v3 alpha)
+# Bucket Explorer
 
-Note: if you are looking for the original, view-only version of this tool then please visit the [S3 Explorer](https://github.com/awslabs/aws-js-s3-explorer) page.
+*To browse a public S3 dataset, use the original read-only project: [awslabs/aws-js-s3-explorer](https://github.com/awslabs/aws-js-s3-explorer).*
 
-AWS JavaScript S3 Explorer (v3 alpha) is a JavaScript application that uses AWS's JavaScript SDK and S3 APIs to make the contents of an S3 bucket easy to browse via a web browser. We've created this to enable easier sharing and management of objects and data in Amazon S3.
+*Building your own React-based page that needs similar functionality? See AWS Amplify UI's [Storage Browser for Amazon S3](https://ui.docs.amplify.aws/react/connected-components/storage/storage-browser).*
 
-The application is a no-build Vue 3 single-page app. The runtime files are `index.html`, the `app/` directory (the Vue components and services, loaded as ES modules), `explorer.css`, `oidc-client.js`, `callback.html`, and the bundled AWS SDK at `vendor/aws-sdk-bundle.js`. A visitor to the index.html page is prompted to enter the name of an Amazon S3 bucket and optionally supply AWS credentials (or sign in via OIDC). Upon supplying the required information, the contents of the bucket will be rendered on the page. Run `npm run build` to produce a clean `dist/` containing exactly the files to upload.
+Bucket Explorer is a browser-based Amazon S3 bucket browser. It uses the AWS SDK for JavaScript (v3) directly in the browser to **list, upload, download, and delete** objects in an S3 bucket. There is no backend server — everything runs client-side.
 
-**Important**: unless you explicitly want everyone on the internet to be able to read your S3 bucket, you should ensure that your S3 bucket is **not** public. You can read more at [Security Best Practices for Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/dev/security-best-practices.html).
+It is a modernized fork/rewrite of the read-only upstream project
+[`awslabs/aws-js-s3-explorer`](https://github.com/awslabs/aws-js-s3-explorer).
 
-## Screenshots
+> **No anonymous access.** Unlike the original tool, public/anonymous
+> bucket browsing has been removed — you always authenticate (IAM keys,
+> temporary credentials, or OIDC). Keep your buckets private and grant access through IAM.
 
-Default starting view for public S3 bucket:
-![Main screen][main-public]
+![Main view](screenshots/explorer-main-private.png)
 
-[main-public]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-main-public.png
+## Features
 
-Default starting view for private S3 bucket:
-![Main screen][main-private]
+- **Browse** a bucket folder-by-folder (delimiter `/`) or as a flat object list.
+- **Upload** individual files or **whole folders** — drag-and-drop, a file picker, or a dedicated folder picker (directory structure preserved as key prefixes). Large files use multipart uploads with per-file progress and cancel.
+- **Download** selected objects/folders:
+  - Chromium browsers stream straight to a folder you choose (File System Access API), preserving structure and handling very large files.
+  - Other browsers (Firefox/Safari) download per-object via pre-signed URLs.
+- **Delete** objects and folders (expanded and deleted page by page with
+  retry).
+- **Create folders** (zero-byte objects with a trailing slash).
+- **View** a bucket's CORS configuration and bucket policy.
+- **Optional session persistence** with a live **expiry countdown** (amber under 30 min, red under 15 min) and a pre-upload warning so a large upload isn't started against credentials that will expire mid-transfer.
 
-[main-private]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-main-private.png
+## Authentication
 
-View all objects in folder:
-![Folder selected screen][folder]
+Bucket Explorer supports three ways to authenticate (there is no anonymous mode):
 
-[folder]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-folder.png
+- **IAM access key + secret**, optionally protected by **MFA**.
+- **Temporary STS credentials** (access key + secret + session token).
+- **Sign in with OIDC** — OAuth 2.0 Authorization Code + PKCE, exchanged for temporary credentials via STS. See [OIDC sign-in](#oidc-sign-in).
 
-View all objects in bucket:
-![Bucket traversal screen][bucket]
+## How it works
 
-[bucket]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-bucket.png
+- **No build step for the app itself.** The Vue 3 application under `app/` is shipped as ES modules and loaded by the browser as-is (via an import map in `index.html`).
+- The **AWS SDK for JavaScript v3** is bundled by esbuild into `vendor/aws-sdk-bundle.js` (committed to the repo) and exposed as a browser global.
+- **Vue 3, Bootstrap 5, and Font Awesome** load from a CDN by default, and can be **self-hosted** into the deployable output (see [Build](#build) — `build:bundled`) for environments with restricted external network access.
+- OIDC sign-in is a small hand-rolled PKCE client (`oidc-client.js`); there is no third-party auth library and no backend.
 
-Upload objects to a bucket:
-![Bucket upload request screen][bucket-upload]
+## Build
 
-[bucket-upload]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-upload.png
+Building is **optional for deployment** — the AWS SDK is pre-bundled and
+committed (`vendor/aws-sdk-bundle.js`) and the app has no build step, so the repo's runtime files can be deployed as-is (see [Deployment](#deployment)).
+Build with [Node.js](https://nodejs.org/) only to assemble a clean `dist/`, or to self-host the CDN libraries. From the repository root:
 
-Upload objects to a bucket succeeded:
-![Bucket upload confirmation screen][bucket-upload-success]
-
-[bucket-upload-success]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-upload-success.png
-
-Delete objects from a bucket:
-![Bucket object delete request screen][bucket-delete]
-
-[bucket-delete]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-delete.png
-
-Delete objects from a bucket succeeded:
-![Bucket object delete confirmation screen][bucket-delete-success]
-
-[bucket-delete-success]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-delete-success.png
-
-Bucket information:
-![Bucket information screen][bucket-info]
-
-[bucket-info]: https://raw.githubusercontent.com/awslabs/aws-js-s3-explorer/v2-alpha/screenshots/explorer-info.png
-
-## Deployment and Use
-
-Note that in the general case, you are working with two distinct S3 buckets:
-
-1. the S3 bucket hosting this tool, let's call it BUCKET1
-2. the S3 bucket that you intend to use this tool to explore, let's call it BUCKET2
-
-To deploy S3 Explorer, you have to do the following:
-
-1. run `npm run build` and store the contents of the generated `dist/` directory in BUCKET1 (index.html, the app/ directory, explorer.css, oidc-client.js, callback.html, vendor/aws-sdk-bundle.js, and optionally config.json)
-2. apply an S3 bucket policy to BUCKET1 that allows unauthenticated read of those files
-
-To launch and use S3 Explorer to explore BUCKET2 you have to do the following:
-
-1. open the hosted index.html file in your browser at https://s3.amazonaws.com/BUCKET1/index.html
-2. supply BUCKET2 as the bucket name
-3. choose Private Bucket (I have AWS credentials)
-4. supply your IAM credentials
-5. click Query S3
-
-More detailed configuration instructions follow.
-
-### Configure the Bucket Hosting S3 Explorer
-
-To launch the S3 Explorer, you need to make its files publicly readable. To do that, you will need to create a policy that allows anyone to see and access the S3 Explorer files.
-
-Using the [AWS Console for S3](https://s3.console.aws.amazon.com/), click your bucket name in the bucket list, then click the *Permissions* tab, then click *Bucket Policy*. The *Bucket Policy Editor* panel will open up with a textfield where you can enter a policy for your bucket. Enter the following policy, but replace *BUCKET1* with the name of your bucket, then click *Save*:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "S3ExplorerGetMinimal",
-      "Effect": "Allow",
-      "Principal": "*",
-      "Action": "s3:Get*",
-      "Resource": [
-        "arn:aws:s3:::BUCKET1/*"
-      ]
-    }
-  ]
-}
+```bash
+npm install        # once
+npm run build          # assemble dist/ (Vue/Bootstrap/Font Awesome from CDN)
+# or:
+npm run build:bundled  # same, but self-host Vue/Bootstrap/Font Awesome (no external CDN calls)
 ```
 
-Note that this policy allows anyone to read any object in the hosting bucket (which should contain only the explorer's static files), but it will *not* allow them to upload, modify, or delete files. If you prefer, you can enumerate the individual files (index.html, explorer.css, oidc-client.js, callback.html, the app/ files, and vendor/aws-sdk-bundle.js) instead of using the `/*` wildcard.
+`npm run build` produces a `dist/` directory containing exactly the files to deploy: `index.html`, `explorer.css`, `oidc-client.js`, `callback.html`, the whole `app/` tree, `vendor/aws-sdk-bundle.js`, `THIRD-PARTY-LICENSES`, and `config.json` if you created one.
 
-If you prefer to restrict the set of source IPs that can access the files then you can do this with an additional bucket policy condition on source IP address. Add the following policy fragment to the S3 bucket policy, replacing *203.0.113.0/24* with the relevant IP CIDR block:
+Other useful scripts:
 
-```json
-"Condition": {
-    "IpAddress": {
-        "aws:SourceIp": "203.0.113.0/24"
-    }
-}
+```bash
+npm run lint                  # ESLint over app/
+node scripts/smoke-test.mjs   # verify the bundled SDK exports
 ```
 
-### Configure Credentials for Using S3 Explorer
+To try it locally, serve the repository root and open it in a browser:
 
-To access the contents of a private Amazon S3 bucket named BUCKET2, you will need to create an IAM policy that allows access to that bucket. You will also need to supply IAM credentials to S3 Explorer. An example IAM policy allowing access to BUCKET2 is provided below:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "s3:List*",
-        "s3:Get*",
-        "s3:Put*",
-        "s3:Delete*"
-      ],
-      "Resource": [
-        "arn:aws:s3:::BUCKET2",
-        "arn:aws:s3:::BUCKET2/*"
-      ]
-    }
-  ]
-}
+```bash
+python3 -m http.server 8765
+# open http://localhost:8765/
 ```
 
-Once you have created this IAM policy, you can attach the policy to an IAM user. IAM users with this policy can now use S3 Explorer to explore BUCKET2.
+Then open **Settings**, enter the bucket name and region, provide credentials (or sign in with OIDC), and click **Query S3**.
 
-### Enabling CORS
+## Configuration
 
-In order for S3 Explorer hosted in BUCKET1 to explore the contents of BUCKET2, BUCKET2 needs to have the proper Cross-Origin Resource Sharing (CORS) configuration allowing web pages hosted in BUCKET1 to make requests to BUCKET2. You can do this by going to the Amazon S3 console at <https://console.aws.amazon.com/s3> and selecting BUCKET2.
+Deployer configuration lives in a `config.json` file next to `index.html`. 
+Copy the provided template to start:
 
-CORS defines a way for client web applications that are loaded in one domain to interact with resources in a different domain.
-
-Note that CORS configurations do not, in and of themselves, authorize the user to perform any actions on the bucket. They simply enable the browser's security model to allow a request to S3. Actual permissions for the user must be configured either via bucket permissions (for public access), or IAM permissions (for private access).
-
-#### CORS for Read-Only S3 Bucket
-
-If you intend to allow read-only access from BUCKET1, which hosts S3 Explorer, to BUCKET2, then you will need to supply a CORS configuration on BUCKET2 that permits HEAD and GET operations, for example:
-
-```json
-[
-  {
-    "AllowedHeaders": [
-      "*"
-    ],
-    "AllowedMethods": [
-      "HEAD",
-      "GET"
-    ],
-    "AllowedOrigins": [
-      "https://s3.amazonaws.com"
-    ],
-    "MaxAgeSeconds": 3000,
-    "ExposeHeaders": [
-      "ETag",
-      "x-amz-meta-custom-header",
-      "x-amz-server-side-encryption",
-      "x-amz-request-id",
-      "x-amz-id-2",
-      "date"
-    ]
-  }
-]
+```bash
+cp config.example.json config.json
 ```
 
-#### CORS for Writable S3 Bucket
+`config.json` controls two things: it enables the **Sign in with OIDC** option, and it turns on **session persistence** (`persist-session`), which applies to *all* auth modes — IAM keys, MFA, temporary credentials, and OIDC. Without `config.json`, the OIDC option is hidden, sessions are not persisted, and the other auth modes work unchanged. Nothing in `config.json` is a secret (the OIDC
+client is public and uses PKCE — no client secret).
 
-If you intend to allow modifications to objects in BUCKET2, for example deleting existing objects or uploading new objects, then you will need to supply additional CORS configuration that permits PUT, POST and DELETE operations, for example:
-
-```json
-[
-  {
-    "AllowedHeaders": [
-      "*"
-    ],
-    "AllowedMethods": [
-      "HEAD",
-      "GET",
-      "POST",
-      "PUT",
-      "DELETE"
-    ],
-    "AllowedOrigins": [
-      "https://s3.amazonaws.com"
-    ],
-    "MaxAgeSeconds": 3000,
-    "ExposeHeaders": [
-      "ETag",
-      "x-amz-meta-custom-header",
-      "x-amz-server-side-encryption",
-      "x-amz-request-id",
-      "x-amz-id-2",
-      "date"
-    ]
-  }
-]
-```
-
-### Regional S3 Buckets
-
-If your S3 bucket is hosted outside of the US East (Northern Virginia) region (us-east-1) and you want to use path-style URLs to access the bucket's contents, then you should use a region-specific endpoint to access your bucket, for example <https://s3-us-west-2.amazonaws.com/BUCKET_NAME/index.html>.
-
-To use path-style URLs, you should supplement your CORS configuration to include additional allowed origins representing the region-specific S3 endpoints, for example s3-us-west-2.amazonaws.com and s3.us-west-2.amazonaws.com, as follows:
-
-```json
-    "AllowedOrigins": [
-      "https://s3.amazonaws.com",
-      "https://s3-us-west-2.amazonaws.com",
-      "https://s3.us-west-2.amazonaws.com"
-    ]
-```
-
-### Static Website Hosting
-
-Above, we indicated that users can access your index.html via one of two URLs:
-
-* <https://s3.amazonaws.com/BUCKET-NAME/index.html> (path-style URL)
-* <https://BUCKET-NAME.s3.amazonaws.com/index.html> (virtual-hosted-style URL)
-
-You also have the option to enable 'Static Website Hosting' on your S3 bucket. If you do this with a bucket in the US East (N. Virginia) region then your user will additionally be able to use:
-
-* <http://BUCKET-NAME.s3-website-us-east-1.amazonaws.com/>
-
-If you choose to do this, then you will also need to modify the CORS configuration above to include:
-
-```json
-    "AllowedOrigins": [
-      "https://s3.amazonaws.com",
-      "https://BUCKET-NAME.s3.amazonaws.com"
-    ]
-```
-
-Or as follows, if in a bucket outside of US East (N. Virginia):
-
-```json
-    "AllowedOrigins": [
-      "https://s3.amazonaws.com",
-      "https://BUCKET-NAME.s3.uw-west-2.amazonaws.com"
-    ]
-```
-
-Note that when you configure a bucket for website hosting, the two general forms of an Amazon S3 website endpoint are as follows:
-
-* bucket-name.s3-website-region.amazonaws.com
-* bucket-name.s3-website.region.amazonaws.com
-
-Note the dash (-) between s3-website and the region identifier. Which form is used for the endpoint depends on what Region the bucket is in. For a complete list, please see [Amazon S3 Website Endpoints](https://docs.aws.amazon.com/general/latest/gr/rande.html#s3_website_region_endpoints).
-
-## Display Options
-
-This application allows visitors to view the contents of a bucket via its folders or by listing out all objects in a bucket. The default view is by folder, but users can choose Initial View: Bucket in Settings to display all objects in the bucket. Note that viewing an entire bucket that contains many objects could overwhelm the browser. We&rsquo;ve successfully tested this application on a bucket with over 30,000 objects, but keep in mind that trying to list too many objects in a browser could lead to a poor user experience.
-
-## Credentials
-
-This tool can be used for publicly-readable S3 buckets (where no authentication is required) and for private S3 buckets (where authentication *is* required).
-
-If you choose to explore a private S3 bucket then you will need to supply AWS credentials. Credentials can be provided in one of the following forms:
-
-* IAM credentials: access key ID and secret access key
-* IAM credentials with MFA: access key ID, secret access key, and authentication code from an MFA device
-* STS credentials: access key ID, secret access key, and session token
-
-## Sign in with an OIDC provider
-
-When the explorer is hosted centrally (rather than run on your laptop), you can let users authenticate with any OIDC identity provider that supports OAuth 2.0 Authorization Code + PKCE for public clients -- AWS Cognito User Pools, Auth0, Okta, Microsoft Entra ID, Google, Keycloak, and so on. The flow is:
-
-1. User picks **Private Bucket (Sign in with OIDC)** in Settings.
-2. They click **Fetch credentials**. A popup opens to the IdP login page.
-3. After they authenticate, the popup closes and the explorer calls `sts:AssumeRoleWithWebIdentity` with the returned ID token.
-4. The Access Key, Secret Access Key, and Session Token fields are populated automatically.
-5. The user reviews the values and clicks **Query S3** to start browsing.
-
-Tokens stay in memory only. There is no `localStorage`, no `credential_process`, no backend.
-
-### Enabling the option
-
-Drop a `config.json` next to `index.html` (a `config.example.json` is included in this repo). Without `config.json`, the OIDC option is hidden and the explorer behaves exactly as before.
+The file is only read if it contains **both** an `idp` and an `aws` block, so enabling `persist-session` today also requires an `idp` section (which in turn surfaces the OIDC option).
 
 ```json
 {
   "idp": {
     "authorizeUrl": "https://YOUR-IDP/oauth2/authorize",
-    "tokenUrl": "https://YOUR-IDP/oauth2/token",
-    "clientId": "YOUR-CLIENT-ID",
-    "scope": "openid"
+    "tokenUrl":     "https://YOUR-IDP/oauth2/token",
+    "clientId":     "YOUR-CLIENT-ID",
+    "scope":        "openid"
   },
   "aws": {
-    "region": "us-east-1",
-    "roleArn": "arn:aws:iam::111122223333:role/S3BrowserUser",
+    "region":  "us-east-1",
+    "roleArn": "arn:aws:iam::111122223333:role/BucketExplorerRole",
     "durationSeconds": 3600
-  }
+  },
+  "persist-session": false
 }
 ```
 
-The deployer fills this in once. PKCE removes the need for a client secret -- nothing in `config.json` is sensitive.
+- `persist-session: true` caches the active temporary (session-token)
+  credentials + view state in `sessionStorage` so a page reload skips
+  re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted.
 
-### IAM role trust policy
+## OIDC sign-in
 
-The role that the explorer assumes needs a trust policy that points at your IdP and pins the audience claim. A minimum example:
+At a high level:
+
+1. The user picks **Sign in with OIDC** and a popup opens to your identity provider's login page.
+2. After they authenticate, the app receives an ID token and calls STS
+   `AssumeRoleWithWebIdentity` to obtain temporary AWS credentials.
+3. Browsing starts with those credentials. Tokens stay in memory (no
+   `localStorage`, no backend).
+
+To make this work; you configure, in the AWS account that owns the role in `aws.roleArn`:
+
+- an **IAM OIDC identity provider** for your IdP, and
+- an **IAM role** whose trust policy allows `sts:AssumeRoleWithWebIdentity` from that provider, pinned to your OIDC client ID (`aud`).
+
+Works with any standards-compliant OIDC provider that supports Authorization Code + PKCE for public clients (Amazon Cognito, Microsoft Entra ID, Okta, Auth0, Google, Keycloak, …).
+
+**OIDC requires HTTPS.** The PKCE flow uses the Web Crypto API
+(`crypto.subtle`), which browsers expose only in a secure context, so sign-in does **not** work over plain `http://` — serve the app over **HTTPS**. The only exception is `http://localhost` for local testing. Most identity providers also require HTTPS redirect URIs (again, except `localhost`).
+
+> Step-by-step, per-provider tutorials (including IAM setup) will live in a "tutorials" folder. This section is intentionally high-level.
+
+## Deployment
+
+**No build required.** A ready-to-deploy `dist/` is committed to the repo (the AWS SDK is pre-bundled and the app has no build step), so you can deploy without Node — just upload the contents of `dist/`. Add a `config.json` next to `index.html` if you want OIDC sign-in or session persistence. Rebuild any time with `npm run build` (CDN libraries) or `npm run build:bundled` (self-hosts Vue/Bootstrap/Font Awesome). It's a static site, so any of these work:
+
+- **S3 static hosting.** Upload `dist/` to an S3 bucket and serve it (S3 website hosting or the REST endpoint). Note this *hosting* bucket is separate from the bucket you browse with the tool.
+- **S3 + CloudFront with OAC (recommended).** Keep the hosting bucket
+  **private** and put **CloudFront** in front of it using **Origin Access Control (OAC)** so only CloudFront can read the bucket. Set the distribution's **Default Root Object** to `index.html`. This gives you HTTPS, caching, and a private origin.
+- **Server / container hosting.** `dist/` is plain static files, so serve them from any web server (nginx, Apache) or bake them into a container image (e.g. `COPY dist/ /usr/share/nginx/html`). Useful for on-prem, VPC-internal, or behind your own reverse proxy / authentication.
+
+### The bucket you browse
+
+Independently of where the app is hosted, the **target bucket** (the one you open in the tool) must:
+
+- allow the browser's origin via a **CORS** configuration, and
+- be reachable by the credentials/role you sign in with (S3 permissions).
+
+A minimal CORS configuration on the target bucket:
 
 ```json
-{
-  "Version": "2012-10-17",
-  "Statement": [{
-    "Effect": "Allow",
-    "Principal": { "Federated": "arn:aws:iam::111122223333:oidc-provider/<idp-issuer-host>" },
-    "Action": "sts:AssumeRoleWithWebIdentity",
-    "Condition": {
-      "StringEquals": {
-        "<idp-issuer-host>:aud": "<oidc-client-id>"
-      }
-    }
-  }]
-}
+[
+  {
+    "AllowedOrigins": ["https://origin-domain.example"],
+    "AllowedMethods": ["GET", "PUT", "POST", "DELETE", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag", "x-amz-request-id", "x-amz-version-id"],
+    "MaxAgeSeconds": 3000
+  }
+]
 ```
 
-You will typically also want a `StringLike` on `<idp-issuer-host>:sub` to restrict assumption to specific users or groups. The role's permissions policy is whatever the explorer should be allowed to do on the bucket.
+Grant only the S3 actions you need (e.g. `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`) on that bucket to the IAM user or assumed role.
 
-### IAM Identity Center notes
+## Screenshots
 
-If your goal is "users authenticate via AWS IAM Identity Center," that requires more than configuring the explorer. Identity Center does **not** expose itself as a generic OIDC provider that a third-party SPA can register against. Its OAuth 2.0 application path is for Trusted Identity Propagation (TIP) into AWS analytics services and does not yield STS credentials a browser can use directly.
+Folder view:
 
-Practical options when Identity Center is involved:
+![Folder view](screenshots/explorer-folder.png)
 
-* **The customer's IdP behind Identity Center is a real OIDC provider** (Auth0, Okta, EntraID, Cognito, etc.). Point the explorer at that IdP directly with `config.json`. Identity Center keeps doing AWS account access for the SSO portal; it is not in the explorer's auth path. Same login experience for users.
-* **Identity Center is the only IdP and you want it visible to users**. Federate a Cognito User Pool to Identity Center via SAML, then point the explorer at the User Pool. Cognito is invisible to the user; they see Identity Center's login page.
-* **Identity Center is the only IdP and you cannot introduce Cognito**. The remaining option is a SAML-based rewrite of the explorer's auth layer (`AssumeRoleWithSAML` instead of `AssumeRoleWithWebIdentity`). Not currently implemented in this branch.
+Flat object list:
 
-### What the explorer does not do (yet)
+![Flat object list](screenshots/explorer-bucket.png)
 
-* No silent refresh of expiring credentials. When the session expires, the user clicks **Fetch credentials** again.
-* No multi-account or multi-role selection. One role per deployment.
-* No backend service. Everything is browser-only.
+Upload:
 
-### Upload integrity (request checksums)
+![Upload](screenshots/explorer-upload.png)
 
-The S3 client is configured with `requestChecksumCalculation: "WHEN_REQUIRED"`
-(and the matching `responseChecksumValidation`). Recent AWS SDK for
-JavaScript releases default to `WHEN_SUPPORTED`, which adds a CRC32 checksum
-to every request; in the browser this breaks multipart uploads via
-`@aws-sdk/lib-storage` with `InvalidRequest: ... the checksum for each part
-... was missing`. `WHEN_REQUIRED` disables the optional per-part checksum and
-restores working uploads, matching the integrity posture the tool had before
-the SDK was upgraded (uploads are still protected in transit by TLS).
+Bucket information (CORS + policy):
 
-The tradeoff: objects uploaded through the explorer do not carry an
-SDK-computed CRC32, and S3 does not independently verify per-part integrity
-beyond TLS. If you need stored checksums or end-to-end integrity
-verification, force a single algorithm explicitly on the upload
-(`ChecksumAlgorithm: "CRC32"`) instead -- at the cost of in-browser checksum
-computation for large files.
+![Bucket information](screenshots/explorer-info.png)
+
+## Limitations
+
+- No silent refresh of expiring credentials — when a session expires, sign in again.
+- One IAM role per deployment (no in-app multi-account/multi-role selection).
+- Browser-only; there is no backend service.
+
+## License
+
+Licensed under the Apache License, Version 2.0 — see [`LICENSE`](LICENSE).
+Third-party components bundled into the deployable output are listed in
+[`THIRD-PARTY-LICENSES`](THIRD-PARTY-LICENSES).

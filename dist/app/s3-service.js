@@ -1,0 +1,487 @@
+// Copyright 2018-2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Framework-agnostic S3 service layer, extracted from the original
+// explorer.js so it can be reused by the Vue 3 UI. Contains:
+//   - pure path/format helpers
+//   - the awsState wrapper (region + credentials -> per-call SDK clients)
+//   - promise-based wrappers around the S3/STS/IAM operations the UI uses
+//
+// Depends only on the global window.AwsSdk (the bundled AWS SDK v3).
+// No Vue, jQuery, or Angular present here.
+
+const { S3, IAM, STS, LibStorage, S3Presigner } = window.AwsSdk;
+
+// ---------------------------------------------------------------------------
+// Constants and pure helpers
+// ---------------------------------------------------------------------------
+
+export const mapStorage = {
+    STANDARD: 'Standard',
+    STANDARD_IA: 'Standard IA',
+    ONEZONE_IA: 'One Zone-IA',
+    REDUCED_REDUNDANCY: 'Reduced Redundancy',
+    GLACIER: 'Glacier',
+    INTELLIGENT_TIERING: 'Intelligent Tiering',
+    DEEP_ARCHIVE: 'Deep Archive',
+};
+
+export function bytesToSize(bytes) {
+    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
+    if (bytes === 0) return '0 Bytes';
+    const ii = parseInt(Math.floor(Math.log(bytes) / Math.log(1024)), 10);
+    return `${Math.round(bytes / (1024 ** ii), 2)} ${sizes[ii]}`;
+}
+
+export function fullpath2filename(path) {
+    return path.replace(/^.*[\\/]/, '');
+}
+
+export function fullpath2pathname(path) {
+    const index = path.lastIndexOf('/');
+    return (index === -1) ? '/' : path.substring(0, index + 1);
+}
+
+export function prefix2folder(prefix) {
+    const parts = prefix.split('/');
+    return `${parts[parts.length - 2]}/`;
+}
+
+export function prefix2parentfolder(prefix) {
+    const parts = prefix.split('/');
+    parts.splice(parts.length - 2, 1);
+    return parts.join('/');
+}
+
+export function isfolder(path) {
+    return path.endsWith('/');
+}
+
+export function stripLeadTrailSlash(s) {
+    return s.replace(/^\/+/g, '').replace(/\/+$/g, '');
+}
+
+// ---------------------------------------------------------------------------
+// AWS state: owns region + credentials, completely new per-call clients
+// ---------------------------------------------------------------------------
+//
+// Anonymous / public-bucket access has been removed: every client is built
+// with real credentials (raw IAM keys, temporary session credentials, MFA
+// session credentials, or OIDC-derived credentials).
+
+let _region = 'us-east-1';
+let _credentials = null; // null until the user provides/obtains credentials
+let _systemClockOffset = 0;
+
+function buildClientConfig() {
+    const cfg = { region: _region || 'us-east-1', systemClockOffset: _systemClockOffset };
+    if (_credentials && _credentials.accessKeyId) {
+        cfg.credentials = _credentials;
+    }
+    return cfg;
+}
+
+export const awsState = {
+    update({ region, credentials } = {}) {
+        if (region !== undefined) _region = region || 'us-east-1';
+        if (credentials !== undefined) {
+            _credentials = (credentials && credentials.accessKeyId) ? credentials : null;
+        }
+    },
+    setSystemClockOffset(offset) { _systemClockOffset = offset; },
+    getRegion() { return _region; },
+    s3() {
+        const cfg = buildClientConfig();
+        // The AWS SDK (>= late-2024 releases) defaults to adding CRC32
+        // request checksums (requestChecksumCalculation = WHEN_SUPPORTED).
+        // For browser multipart uploads via lib-storage this produces an
+        // "InvalidRequest: ... checksum for each part ... was missing"
+        // error from S3. Reverting to WHEN_REQUIRED disables the default
+        // per-part checksum and restores working multipart uploads.
+        // UPDATE: It seems that the CRC32 request checksums need to have
+        // header: x-amz-checksum-crc32 added to the CORS configuration of
+        // the bucket. The code will be expanded to support both; WHEN_REQUIRED
+        // and default CRC32 request checksums in the next releases
+        cfg.requestChecksumCalculation = 'WHEN_REQUIRED';
+        cfg.responseChecksumValidation = 'WHEN_REQUIRED';
+        return new S3.S3Client(cfg);
+    },
+    iam() {
+        return new IAM.IAMClient(buildClientConfig());
+    },
+    sts() {
+        return new STS.STSClient(buildClientConfig());
+    },
+};
+
+// Normalize a v3 error to also carry v2-style .code / .statusCode, so callers
+// can check either shape.
+export function normalizeAwsError(err) {
+    if (!err) return err;
+    if (!err.code && err.name) err.code = err.name;
+    if (!err.statusCode && err.$metadata) err.statusCode = err.$metadata.httpStatusCode;
+    return err;
+}
+
+// ---------------------------------------------------------------------------
+// S3 operations (promise-based)
+// ---------------------------------------------------------------------------
+
+// List one page. Returns the raw v3 response (Contents/CommonPrefixes/etc.).
+export async function listObjectsPage({ Bucket, Prefix, Delimiter, Marker }) {
+    const s3 = awsState.s3();
+    return s3.send(new S3.ListObjectsCommand({ Bucket, Prefix, Delimiter, Marker }));
+}
+
+// Correct clock skew by reading the Date header from a HeadBucket response.
+// Needed so pre-signed URLs are not immediately expired.
+export async function correctClockSkew(Bucket) {
+    const s3 = awsState.s3();
+    let dateHeader;
+    s3.middlewareStack.add(
+        (next) => async (args) => {
+            const result = await next(args);
+            const headers = result && result.response && result.response.headers;
+            if (headers) dateHeader = headers.date || headers.Date;
+            return result;
+        },
+        { step: 'deserialize', name: 'captureDateHeader' },
+    );
+    try {
+        await s3.send(new S3.HeadBucketCommand({ Bucket }));
+        if (dateHeader) {
+            awsState.setSystemClockOffset(new Date() - Date.parse(dateHeader));
+        }
+    } catch (err) {
+        // Non-fatal; presigned URLs may be slightly off if the clock is skewed.
+        normalizeAwsError(err);
+    }
+}
+
+// Build a pre-signed GET URL.. Pass `attachmentFilename` to have S3 return a Content-Disposition: attachment
+// header, which forces the browser to download the object rather than
+// opening it
+// Necessary for the cross-origin native-download path, where
+// the `download` attribute is ignored.
+export async function getSignedDownloadUrl(Bucket, Key, expiresIn = 15, { attachmentFilename } = {}) {
+    const s3 = awsState.s3();
+    const params = { Bucket, Key };
+    if (attachmentFilename) {
+        params.ResponseContentDisposition = `attachment; filename="${attachmentFilename.replace(/"/g, '')}"`;
+    }
+    return S3Presigner.getSignedUrl(s3, new S3.GetObjectCommand(params), { expiresIn });
+}
+
+// Bucket info: policy + CORS (each may legitimately not exist).
+export async function getBucketPolicy(Bucket) {
+    const s3 = awsState.s3();
+    return s3.send(new S3.GetBucketPolicyCommand({ Bucket }));
+}
+
+export async function getBucketCors(Bucket) {
+    const s3 = awsState.s3();
+    return s3.send(new S3.GetBucketCorsCommand({ Bucket }));
+}
+
+// MFA: list devices then exchange for STS session credentials.
+// To be thouroughly tested
+export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 3600 }) {
+    const iam = awsState.iam();
+    const devices = await iam.send(new IAM.ListMFADevicesCommand({}));
+    const serial = devices.MFADevices[0].SerialNumber;
+    const sts = awsState.sts();
+    const out = await sts.send(new STS.GetSessionTokenCommand({
+        DurationSeconds: durationSeconds,
+        SerialNumber: serial,
+        TokenCode: tokenCode,
+    }));
+    return {
+        accessKeyId: out.Credentials.AccessKeyId,
+        secretAccessKey: out.Credentials.SecretAccessKey,
+        sessionToken: out.Credentials.SessionToken,
+        expiration: out.Credentials.Expiration || null,
+    };
+}
+
+// Non-MFA STS session credentials: exchange the long-lived IAM keys currently
+// applied to awsState for temporary session credentials via GetSessionToken.
+// Persists an IAM-key login as short-lived, expiring credentials rather
+// than writing the raw long-lived IAM credentials to the session storage.
+// `durationSeconds` (from config, shared with the OIDC path) sets the lifetime;
+// when omitted, STS applies its default. GetSessionToken accepts 900-129600 s.
+export async function getSessionToken({ durationSeconds } = {}) {
+    const sts = awsState.sts();
+    const out = await sts.send(new STS.GetSessionTokenCommand(
+        durationSeconds ? { DurationSeconds: durationSeconds } : {},
+    ));
+    return {
+        accessKeyId: out.Credentials.AccessKeyId,
+        secretAccessKey: out.Credentials.SecretAccessKey,
+        sessionToken: out.Credentials.SessionToken,
+        expiration: out.Credentials.Expiration || null,
+    };
+}
+
+// OIDC: exchange a web identity token for temporary credentials.
+export async function assumeRoleWithWebIdentity({ roleArn, webIdentityToken, sessionName, durationSeconds = 3600 }) {
+    const sts = awsState.sts();
+    const out = await sts.send(new STS.AssumeRoleWithWebIdentityCommand({
+        RoleArn: roleArn,
+        RoleSessionName: (sessionName || `s3-explorer-${Date.now()}`).slice(0, 64),
+        WebIdentityToken: webIdentityToken,
+        DurationSeconds: durationSeconds,
+    }));
+    return out.Credentials;
+}
+
+// Create a folder (zero-byte object with trailing slash). Resolves to:
+//   'created' | 'exists' | throws on error
+export async function createFolder(Bucket, Key) {
+    const s3 = awsState.s3();
+    try {
+        await s3.send(new S3.HeadObjectCommand({ Bucket, Key }));
+        return 'exists';
+    } catch (rawErr) {
+        const err = normalizeAwsError(rawErr);
+        const notFound = err.code === 'NotFound' || err.name === 'NotFound' || err.statusCode === 404;
+        if (!notFound) throw err;
+    }
+    await s3.send(new S3.PutObjectCommand({ Bucket, Key }));
+    return 'created';
+}
+
+// ---------------------------------------------------------------------------
+// Upload (multipart via lib-storage)
+// ---------------------------------------------------------------------------
+
+// Start an upload. Returns { done, abort } where `done` is the lib-storage
+// promise and `abort()` cancels it. `onProgress(loaded, total)` is called as
+// bytes flow.
+export function uploadFile({ Bucket, Key, Body, ContentType, onProgress }) {
+    const s3 = awsState.s3();
+    const upload = new LibStorage.Upload({
+        client: s3,
+        params: { Bucket, Key, Body, ContentType },
+    });
+    if (onProgress) {
+        upload.on('httpUploadProgress', (evt) => {
+            onProgress(evt.loaded || 0, evt.total || 0);
+        });
+    }
+    return {
+        done: upload.done(),
+        abort: () => upload.abort(),
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Delete (batched, paginated, with exponential-backoff retry)
+// ---------------------------------------------------------------------------
+
+const DELETE_BATCH_SIZE = 1000; // S3 DeleteObjects hard limit
+
+async function s3CallWithRetry(CommandCtor, params, maxRetries = 5) {
+    const s3 = awsState.s3();
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+
+            return await s3.send(new CommandCtor(params));
+        } catch (rawErr) {
+            const err = normalizeAwsError(rawErr);
+            const code = err.code || err.name;
+            const status = err.statusCode || (err.$metadata && err.$metadata.httpStatusCode);
+            const retryable = err.retryable
+                || code === 'SlowDown' || code === 'Throttling' || code === 'ThrottlingException'
+                || code === 'ServiceUnavailable' || status === 503 || status === 429;
+            if (retryable && attempt < maxRetries) {
+                const delay = (2 ** attempt) * 1000 + Math.random() * 1000;
+
+                await new Promise((r) => { setTimeout(r, delay); });
+            } else {
+                throw err;
+            }
+        }
+    }
+    return undefined;
+}
+
+async function deleteBatch(Bucket, keys) {
+    const result = await s3CallWithRetry(S3.DeleteObjectsCommand, {
+        Bucket,
+        Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+    });
+    const errors = (result && result.Errors) ? result.Errors.length : 0;
+    return keys.length - errors;
+}
+
+// Stream a folder prefix: list one page (<=1000) and delete it before listing
+// the next, so we never hold more than a page of keys in memory.
+// Helps the performance
+async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal) {
+    let ContinuationToken;
+    let deleted = 0;
+    do {
+
+        const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
+            Bucket, Prefix, MaxKeys: DELETE_BATCH_SIZE, ContinuationToken,
+        });
+        const keys = (data.Contents || []).map((o) => o.Key);
+        ContinuationToken = data.IsTruncated ? data.NextContinuationToken : undefined;
+        if (keys.length === 0) break;
+
+        deleted += await deleteBatch(Bucket, keys);
+        if (onProgress) onProgress(runningTotal + deleted);
+    } while (ContinuationToken);
+    return deleted;
+}
+
+// Delete a list of objects/folders. `objects` is an array of { key, isFolder }.
+// `delimiter` ('/' or '') decides whether folder entries are expanded.
+// `onProgress(total)` reports cumulative deleted count.
+// Returns the total number of keys deleted.
+export async function deleteObjects({ Bucket, objects, delimiter, onProgress }) {
+    let total = 0;
+    const pending = [];
+    const seen = new Set();
+
+    async function flush() {
+        if (pending.length === 0) return;
+        const batch = pending.splice(0, pending.length);
+        total += await deleteBatch(Bucket, batch);
+        if (onProgress) onProgress(total);
+    }
+
+    for (const obj of objects) {
+        const key = obj.key;
+        if (isfolder(key) && delimiter) {
+            // Flush buffered individual keys first to keep progress coherent.
+
+            await flush();
+
+            total += await listAndDeletePrefix(Bucket, key, onProgress, total);
+        } else if (!seen.has(key)) {
+            seen.add(key);
+            pending.push(key);
+            if (pending.length >= DELETE_BATCH_SIZE) {
+
+                await flush();
+            }
+        }
+    }
+    await flush();
+    return total;
+}
+
+// ---------------------------------------------------------------------------
+// Download selected objects or folders
+//   - Chromium based browsers (Chrome,Edge,Opera) use File System Access API
+//     This streasm each object straight to a user-chosen directory with progress.
+//     It works even for 30GB files - tested.
+//   - Other browsers (Firefox/Safari): native browser download per object via
+//     a pre-signed attachment URL.
+//     Works for huge files as well (tested with 30GB), but progress shows in
+//     the browser's own download UI, not in app itself.
+// ---------------------------------------------------------------------------
+
+// Return True when the writable File System Access API is available (Chromium).
+// Used to determine between the native download mechanism or streamed download with custom progress bar.
+export function downloadSupportsFileSystem() {
+    return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+}
+
+// Recursively lists every object under a selected prefix (no delimiter)
+// It skips zero-byte folder keys (those ending in '/').
+// Returns [{ key, size }], paginating with retry.
+export async function listAllUnderPrefix(Bucket, Prefix) {
+    const out = [];
+    let ContinuationToken;
+    do {
+        const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
+            Bucket, Prefix, ContinuationToken,
+        });
+        for (const o of (data.Contents || [])) {
+            if (o.Key.endsWith('/')) continue; // folder placeholder
+            out.push({ key: o.Key, size: o.Size });
+        }
+        ContinuationToken = data.IsTruncated ? data.NextContinuationToken : undefined;
+    } while (ContinuationToken);
+    return out;
+}
+
+// Flatmap that sh*t - Kidding :)
+// Expand a selection of { key, isFolder, size } rows into a flat and deduplicated
+// list of objects { key, size }.
+export async function expandSelectionToObjects({ Bucket, objects }) {
+    const result = [];
+    const seen = new Set();
+    const add = (key, size) => {
+        if (seen.has(key)) return;
+        seen.add(key);
+        result.push({ key, size });
+    };
+    for (const obj of objects) {
+        if (isfolder(obj.key)) {
+            const found = await listAllUnderPrefix(Bucket, obj.key);
+            for (const f of found) add(f.key, f.size);
+        } else {
+            add(obj.key, obj.size);
+        }
+    }
+    return result;
+}
+
+// Produce safe filename for the native-download
+// path (folder/sub/file.txt -> folder_sub_file.txt).
+export function key2filename(key) {
+    return key.replace(/\/+$/g, '').split('/').filter(Boolean).join('_') || 'download';
+}
+
+// Stream an object from S3 into a provided WritableStream (e.g. a File System
+// Access API writable), reporting progress via onProgress(loaded, total).
+// pipeTo honors backpressure, so nothing will be buffered in memory.
+// Giving potentially ability to have "unlimited" object size.
+// `signal` (AbortSignal) cancels the transfer.
+export async function streamObjectToWritable({ Bucket, Key, size, writable, onProgress, signal, expiresIn = 3600 }) {
+    const url = await getSignedDownloadUrl(Bucket, Key, expiresIn);
+    const resp = await fetch(url, { signal });
+    if (!resp.ok) {
+        const err = new Error(`Download failed (HTTP ${resp.status})`);
+        err.statusCode = resp.status;
+        throw err;
+    }
+    const total = (typeof size === 'number' && size) || Number(resp.headers.get('content-length')) || 0;
+    let loaded = 0;
+    const meter = new TransformStream({
+        transform(chunk, controller) {
+            loaded += chunk.byteLength;
+            if (onProgress) onProgress(loaded, total);
+            controller.enqueue(chunk);
+        },
+    });
+    if (resp.body && resp.body.pipeThrough) {
+        await resp.body.pipeThrough(meter).pipeTo(writable, { signal });
+        return;
+    }
+    // Edge case: if no readable body stream write it at once.
+    const writer = writable.getWriter();
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    await writer.write(buf);
+    await writer.close();
+    if (onProgress) onProgress(buf.length, buf.length || total);
+}
+
+// Trigger a browser-native download of an object via a pre-signed URL with a
+// forced attachment disposition.
+// We are using this where File System Access API isn't provided/supported.
+// The browser handles the transfer (and its progress) - normal behavior.
+export async function nativeDownloadObject(Bucket, Key, expiresIn = 3600) {
+    const filename = key2filename(Key);
+    const url = await getSignedDownloadUrl(Bucket, Key, expiresIn, { attachmentFilename: filename });
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+}
