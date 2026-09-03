@@ -4,13 +4,13 @@
 
 *Building your own React-based page that needs similar functionality? See AWS Amplify UI's [Storage Browser for Amazon S3](https://ui.docs.amplify.aws/react/connected-components/storage/storage-browser).*
 
-Bucket Explorer is a browser-based Amazon S3 bucket browser. It uses the AWS SDK for JavaScript (v3) directly in the browser to **list, upload, download, and delete** objects in an S3 bucket. There is no backend server — everything runs client-side.
+Bucket Explorer is a browser-based Amazon S3 bucket browser. It uses the AWS SDK for JavaScript (v3) directly in the browser to **list, upload, download, and delete** objects in an S3 bucket. There is no backend server - everything runs client-side.
 
 It is a modernized fork/rewrite of the read-only upstream project
 [`awslabs/aws-js-s3-explorer`](https://github.com/awslabs/aws-js-s3-explorer).
 
 > **No anonymous access.** Unlike the original tool, public/anonymous
-> bucket browsing has been removed — you always authenticate (IAM keys,
+> bucket browsing has been removed - you always authenticate (IAM keys,
 > temporary credentials, or OIDC). Keep your buckets private and grant access through IAM.
 
 ![Main view](screenshots/explorer-main-private.png)
@@ -18,7 +18,7 @@ It is a modernized fork/rewrite of the read-only upstream project
 ## Features
 
 - **Browse** a bucket folder-by-folder (delimiter `/`) or as a flat object list.
-- **Upload** individual files or **whole folders** — drag-and-drop, a file picker, or a dedicated folder picker (directory structure preserved as key prefixes). Large files use multipart uploads with per-file progress and cancel.
+- **Upload** individual files or **whole folders** - drag-and-drop, a file picker, or a dedicated folder picker (directory structure preserved as key prefixes). Large files use multipart uploads with per-file progress and cancel.
 - **Download** selected objects/folders:
   - Chromium browsers stream straight to a folder you choose (File System Access API), preserving structure and handling very large files.
   - Other browsers (Firefox/Safari) download per-object via pre-signed URLs.
@@ -34,18 +34,18 @@ Bucket Explorer supports three ways to authenticate (there is no anonymous mode)
 
 - **IAM access key + secret**, optionally protected by **MFA**.
 - **Temporary STS credentials** (access key + secret + session token).
-- **Sign in with OIDC** — OAuth 2.0 Authorization Code + PKCE, exchanged for temporary credentials via STS. See [OIDC sign-in](#oidc-sign-in).
+- **Sign in with OIDC** - OAuth 2.0 Authorization Code + PKCE, exchanged for temporary credentials via STS. See [OIDC sign-in](#oidc-sign-in).
 
 ## How it works
 
 - **No build step for the app itself.** The Vue 3 application under `app/` is shipped as ES modules and loaded by the browser as-is (via an import map in `index.html`).
 - The **AWS SDK for JavaScript v3** is bundled by esbuild into `vendor/aws-sdk-bundle.js` (committed to the repo) and exposed as a browser global.
-- **Vue 3, Bootstrap 5, and Font Awesome** load from a CDN by default, and can be **self-hosted** into the deployable output (see [Build](#build) — `build:bundled`) for environments with restricted external network access.
+- **Vue 3, Bootstrap 5, and Font Awesome** load from a CDN by default, and can be **self-hosted** into the deployable output (see [Build](#build) - `build:bundled`) for environments with restricted external network access.
 - OIDC sign-in is a small hand-rolled PKCE client (`oidc-client.js`); there is no third-party auth library and no backend.
 
 ## Build
 
-Building is **optional for deployment** — the AWS SDK is pre-bundled and
+Building is **optional for deployment** - the AWS SDK is pre-bundled and
 committed (`vendor/aws-sdk-bundle.js`) and the app has no build step, so the repo's runtime files can be deployed as-is (see [Deployment](#deployment)).
 Build with [Node.js](https://nodejs.org/) only to assemble a clean `dist/`, or to self-host the CDN libraries. From the repository root:
 
@@ -83,8 +83,8 @@ Copy the provided template to start:
 cp config.example.json config.json
 ```
 
-`config.json` controls two things: it enables the **Sign in with OIDC** option, and it turns on **session persistence** (`persist-session`), which applies to *all* auth modes — IAM keys, MFA, temporary credentials, and OIDC. Without `config.json`, the OIDC option is hidden, sessions are not persisted, and the other auth modes work unchanged. Nothing in `config.json` is a secret (the OIDC
-client is public and uses PKCE — no client secret).
+`config.json` controls two things: it enables the **Sign in with OIDC** option, and it turns on **session persistence** (`persist-session`), which applies to *all* auth modes - IAM keys, MFA, temporary credentials, and OIDC. Without `config.json`, the OIDC option is hidden, sessions are not persisted, and the other auth modes work unchanged. Nothing in `config.json` is a secret (the OIDC
+client is public and uses PKCE - no client secret).
 
 The file is only read if it contains **both** an `idp` and an `aws` block, so enabling `persist-session` today also requires an `idp` section (which in turn surfaces the OIDC option).
 
@@ -108,6 +108,7 @@ The file is only read if it contains **both** an `idp` and an `aws` block, so en
 - `persist-session: true` caches the active temporary (session-token)
   credentials + view state in `sessionStorage` so a page reload skips
   re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted.
+- `role-selection: true` switches the OIDC path to a **Cognito Identity Pool** flow with a role picker (default `false` keeps the single-role behavior above). See [Role selection](#role-selection-multi-role). When enabled, `aws.roleArn`/`aws.durationSeconds` are ignored and `aws.identityPoolId`, `aws.identityPoolRegion`, and `aws.loginProviderKey` are required instead - the app fails fast with a clear message if they're missing (and, in the default mode, if `aws.roleArn` is missing).
 
 ## OIDC sign-in
 
@@ -127,13 +128,39 @@ To make this work; you configure, in the AWS account that owns the role in `aws.
 Works with any standards-compliant OIDC provider that supports Authorization Code + PKCE for public clients (Amazon Cognito, Microsoft Entra ID, Okta, Auth0, Google, Keycloak, …).
 
 **OIDC requires HTTPS.** The PKCE flow uses the Web Crypto API
-(`crypto.subtle`), which browsers expose only in a secure context, so sign-in does **not** work over plain `http://` — serve the app over **HTTPS**. The only exception is `http://localhost` for local testing. Most identity providers also require HTTPS redirect URIs (again, except `localhost`).
+(`crypto.subtle`), which browsers expose only in a secure context, so sign-in does **not** work over plain `http://` - serve the app over **HTTPS**. The only exception is `http://localhost` for local testing. Most identity providers also require HTTPS redirect URIs (again, except `localhost`).
 
 > Step-by-step, per-provider tutorials (including IAM setup) will live in a "tutorials" folder. This section is intentionally high-level.
 
+### Role selection (multi-role)
+
+By default the app assumes a single IAM role (`aws.roleArn`) for every signed-in
+user. With `role-selection: true` it instead lets a user pick from the roles
+they were granted, using a **Cognito Identity Pool** for enforcement:
+
+1. Sign-in is unchanged (Authorization Code + PKCE against your IdP; set
+   `idp.identityProvider` to have the Cognito hosted UI jump straight to an
+   upstream provider such as Entra ID).
+2. The app reads the granted roles from the id_token's `roles` claim and shows a
+   **Role** dropdown in Settings.
+3. Picking a role calls the Identity Pool's enhanced flow
+   (`GetId` + `GetCredentialsForIdentity`) with the chosen role as
+   `CustomRoleArn`. You can switch roles without signing in again.
+
+The pick is **enforced server-side**: Cognito only vends a role that is present
+in the token's `cognito:roles` claim and denies anything else, so the picker is
+a convenience, not a security boundary. This requires an
+`Entra/IdP → Cognito User Pool → Identity Pool` setup where a pre-token-generation
+Lambda projects the user's roles into `cognito:roles` (the app side only needs
+the three `aws.*` identity-pool fields).
+
+Two notes: the identity pool may live in a different region from the bucket
+(`aws.identityPoolRegion`), and enhanced-flow credentials are fixed at ~1 hour,
+so `durationSeconds` does not apply in this mode.
+
 ## Deployment
 
-**No build required.** A ready-to-deploy `dist/` is committed to the repo (the AWS SDK is pre-bundled and the app has no build step), so you can deploy without Node — just upload the contents of `dist/`. Add a `config.json` next to `index.html` if you want OIDC sign-in or session persistence. Rebuild any time with `npm run build` (CDN libraries) or `npm run build:bundled` (self-hosts Vue/Bootstrap/Font Awesome). It's a static site, so any of these work:
+**No build required.** A ready-to-deploy `dist/` is committed to the repo (the AWS SDK is pre-bundled and the app has no build step), so you can deploy without Node - just upload the contents of `dist/`. Add a `config.json` next to `index.html` if you want OIDC sign-in or session persistence. Rebuild any time with `npm run build` (CDN libraries) or `npm run build:bundled` (self-hosts Vue/Bootstrap/Font Awesome). It's a static site, so any of these work:
 
 - **S3 static hosting.** Upload `dist/` to an S3 bucket and serve it (S3 website hosting or the REST endpoint). Note this *hosting* bucket is separate from the bucket you browse with the tool.
 - **S3 + CloudFront with OAC (recommended).** Keep the hosting bucket
@@ -183,12 +210,12 @@ Bucket information (CORS + policy):
 
 ## Limitations
 
-- No silent refresh of expiring credentials — when a session expires, sign in again.
+- No silent refresh of expiring credentials - when a session expires, sign in again.
 - One IAM role per deployment (no in-app multi-account/multi-role selection).
 - Browser-only; there is no backend service.
 
 ## License
 
-Licensed under the Apache License, Version 2.0 — see [`LICENSE`](LICENSE).
+Licensed under the Apache License, Version 2.0 - see [`LICENSE`](LICENSE).
 Third-party components bundled into the deployable output are listed in
 [`THIRD-PARTY-LICENSES`](THIRD-PARTY-LICENSES).

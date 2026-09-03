@@ -111,7 +111,10 @@
 
     // Public entrypoint. Returns { idToken: { raw, claims }, accessToken, refreshToken?, expiresIn? }.
     async function signInPopup(opts) {
-        const { authorizeUrl, tokenUrl, clientId, redirectUri, scope, audience, popupFeatures } = opts;
+        const {
+            authorizeUrl, tokenUrl, clientId, redirectUri, scope, audience,
+            identityProvider, extraAuthorizeParams, popupFeatures,
+        } = opts;
         if (!authorizeUrl || !tokenUrl || !clientId || !redirectUri) {
             throw new Error('signInPopup: authorizeUrl, tokenUrl, clientId, and redirectUri are required');
         }
@@ -133,6 +136,15 @@
             state,
         });
         if (audience) params.set('audience', audience);
+        // Skip the hosted UI's IdP chooser and go straight to a specific
+        // upstream provider (e.g. Cognito's `identity_provider=EntraID`).
+        if (identityProvider) params.set('identity_provider', identityProvider);
+        // Any additional provider-specific authorize params.
+        if (extraAuthorizeParams && typeof extraAuthorizeParams === 'object') {
+            for (const [k, v] of Object.entries(extraAuthorizeParams)) {
+                if (v !== undefined && v !== null) params.set(k, String(v));
+            }
+        }
 
         const features = popupFeatures || 'width=520,height=720';
         const popup = window.open(`${authorizeUrl}?${params.toString()}`, 'aws-signin', features);

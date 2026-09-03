@@ -6,7 +6,7 @@
 // Conditional credential fields use v-if (not v-show) so hidden required
 // inputs never block submission.
 
-import { state, applySettings, signInWithOidc } from '../store.js';
+import { state, applySettings, signInWithOidc, selectRole } from '../store.js';
 
 const REGIONS = [
     ['ap-south-1', 'Asia Pacific (Mumbai)'],
@@ -54,7 +54,10 @@ export default {
             const s = this.settings;
             const bucket = s.selected_bucket || s.entered_bucket;
             if (!bucket) return false;
-            if (s.auth === 'oidc') return this.oidc.signedIn;
+            // OIDC: require credentials to have actually been obtained (a
+            // session token is present) and no fetch in flight -- in
+            // role-selection mode "signed in" precedes picking a role.
+            if (s.auth === 'oidc') return this.oidc.signedIn && !!s.cred.sessionToken && !this.oidc.busy;
             if (!s.cred.accessKeyId || !s.cred.secretAccessKey) return false;
             if (s.auth === 'temp' && !s.cred.sessionToken) return false;
             if (s.auth === 'auth' && s.mfa.use === 'yes' && !s.mfa.code) return false;
@@ -81,6 +84,11 @@ export default {
             }
         },
         signIn() { signInWithOidc(); },
+        // Role-selection mode: re-vend credentials for the chosen role. The
+        // store is the source of truth for the active selection, so we pass the
+        // event value rather than v-model-ing state directly (a failed switch
+        // then leaves the previous selection intact).
+        onRoleChange(e) { selectRole(e.target.value); },
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
@@ -132,6 +140,14 @@ export default {
                       </button>
                       <span v-if="oidc.error" class="text-danger">&nbsp;{{ oidc.error }}</span>
                       <span v-if="oidc.expiresAt && !oidc.error" class="text-muted">&nbsp;Expires {{ oidc.expiresAt }}</span>
+                    </div>
+
+                    <div class="input-group bottom-marg-10"
+                         v-if="settings.auth==='oidc' && settings.roleSelection && oidc.roles.length">
+                      <span class="input-group-text">Role</span>
+                      <select class="form-select" :value="oidc.selectedArn" @change="onRoleChange($event)" :disabled="oidc.busy">
+                        <option v-for="r in oidc.roles" :key="r.arn" :value="r.arn">{{ r.role }}</option>
+                      </select>
                     </div>
 
                     <div class="input-group bottom-marg-10">
