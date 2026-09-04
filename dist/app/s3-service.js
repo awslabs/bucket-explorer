@@ -10,7 +10,7 @@
 // Depends only on the global window.AwsSdk (the bundled AWS SDK v3).
 // No Vue, jQuery, or Angular present here.
 
-const { S3, IAM, STS, LibStorage, S3Presigner } = window.AwsSdk;
+const { S3, IAM, STS, LibStorage, S3Presigner, CognitoIdentity } = window.AwsSdk;
 
 // ---------------------------------------------------------------------------
 // Constants and pure helpers
@@ -232,6 +232,54 @@ export async function assumeRoleWithWebIdentity({ roleArn, webIdentityToken, ses
         DurationSeconds: durationSeconds,
     }));
     return out.Credentials;
+}
+
+// OIDC (role-selection mode): exchange an OIDC id_token for temporary
+// credentials via a Cognito Identity Pool using the enhanced (server-side)
+// flow. `customRoleArn` lets the caller pick one of the roles the user was
+// granted; Cognito validates it against the token's cognito:roles claim and
+// denies anything outside that set, so the choice is enforced server-side.
+//
+// This deliberately builds its own CognitoIdentityClient rather than going
+// through awsState:
+//   - it runs in the identity pool's region (not the S3 bucket region), and
+//   - GetId / GetCredentialsForIdentity are unauthenticated (authorized by the
+//     `Logins` token), so no static credentials are attached.
+//
+// Pass a cached `identityId` to skip the GetId round-trip when switching roles
+// within the same sign-in. Returns { identityId, credentials, expiration }.
+export async function getIdentityPoolCredentials({
+    identityPoolId, region, loginProviderKey, idToken, customRoleArn, identityId,
+}) {
+    if (!CognitoIdentity) {
+        throw new Error('CognitoIdentity SDK client is not present in the bundle.');
+    }
+    const client = new CognitoIdentity.CognitoIdentityClient({ region: region || 'us-east-1' });
+    const Logins = { [loginProviderKey]: idToken };
+
+    let id = identityId;
+    if (!id) {
+        const idOut = await client.send(new CognitoIdentity.GetIdCommand({
+            IdentityPoolId: identityPoolId,
+            Logins,
+        }));
+        id = idOut.IdentityId;
+    }
+
+    const params = { IdentityId: id, Logins };
+    if (customRoleArn) params.CustomRoleArn = customRoleArn;
+    const out = await client.send(new CognitoIdentity.GetCredentialsForIdentityCommand(params));
+
+    const c = out.Credentials || {};
+    return {
+        identityId: id,
+        credentials: {
+            accessKeyId: c.AccessKeyId,
+            secretAccessKey: c.SecretKey,
+            sessionToken: c.SessionToken,
+        },
+        expiration: c.Expiration || null,
+    };
 }
 
 // Create a folder (zero-byte object with trailing slash). Resolves to:

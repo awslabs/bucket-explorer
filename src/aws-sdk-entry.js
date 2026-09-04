@@ -7,3 +7,7 @@ export * as IAM from "@aws-sdk/client-iam";
 export * as STS from "@aws-sdk/client-sts";
 export * as LibStorage from "@aws-sdk/lib-storage";
 export * as S3Presigner from "@aws-sdk/s3-request-presigner";
+// Cognito Identity: used only by the optional "role-selection" OIDC flow
+// (Cognito Identity Pool enhanced flow + CustomRoleArn). Unauthenticated
+// GetId / GetCredentialsForIdentity calls; no static credentials required.
+export * as CognitoIdentity from "@aws-sdk/client-cognito-identity";

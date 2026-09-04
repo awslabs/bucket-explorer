@@ -5,14 +5,25 @@
     "authorizeUrl": "https://YOUR-IDP/oauth2/authorize",
     "tokenUrl": "https://YOUR-IDP/oauth2/token",
     "clientId": "YOUR-CLIENT-ID",
-    "scope": "openid"
+    "scope": "openid",
+    "_comment-identityProvider": "Optional. When set, it is sent as the hosted UI 'identity_provider' parameter so the sign-in popup skips the IdP chooser and goes straight to this upstream provider. Example: a Cognito User Pool federated to Microsoft Entra ID -- set this to the User Pool IdP name, e.g. 'EntraID'. Leave empty/omit to show the hosted UI as-is.",
+    "identityProvider": ""
   },
   "aws": {
-    "_comment": "Target AWS account/role. The role's trust policy must allow sts:AssumeRoleWithWebIdentity from the IdP above. durationSeconds is bounded by the role's MaxSessionDuration.",
+    "_comment": "Target AWS account. 'region' seeds the Settings region dropdown (the user can still change it to the bucket's region).",
     "region": "us-east-1",
+
+    "_comment-single-role": "DEFAULT MODE (role-selection = false): the app calls STS AssumeRoleWithWebIdentity directly. 'roleArn' is REQUIRED and its trust policy must allow sts:AssumeRoleWithWebIdentity from the IdP above. 'durationSeconds' is bounded by the role's MaxSessionDuration.",
     "roleArn": "arn:aws:iam::111122223333:role/S3BrowserUser",
-    "durationSeconds": 3600
+    "durationSeconds": 3600,
+
+    "_comment-role-selection": "ROLE-SELECTION MODE (role-selection = true, see the top-level flag below): the app uses a Cognito Identity Pool enhanced flow with a CustomRoleArn role picker instead, and 'roleArn'/'durationSeconds' are ignored. In that mode these three fields are REQUIRED: 'identityPoolId'; 'identityPoolRegion' (the identity pool's region -- may differ from the S3 bucket region, credentials from the enhanced flow are fixed at ~1 hour); and 'loginProviderKey' (the Cognito User Pool issuer, i.e. cognito-idp.<region>.amazonaws.com/<userPoolId>). The picker is built from the token's 'roles' claim (the user's granted set) and the choice is enforced server-side against the token's cognito:roles claim.",
+    "identityPoolId": "us-east-1:00000000-0000-0000-0000-000000000000",
+    "identityPoolRegion": "us-east-1",
+    "loginProviderKey": "cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX"
   },
+  "_comment-role-selection": "Optional. Default false -> the single-role AssumeRoleWithWebIdentity path is used and app behavior is unchanged. Set true to enable the multi-role Cognito Identity Pool picker (see aws._comment-role-selection for the required fields).",
+  "role-selection": false,
   "_comment-persist": "When true, the temporary AWS credentials obtained after sign-in are cached in sessionStorage so a page reload does not require re-authentication. The cache is per-tab, cleared when the tab closes or on sign-out, and respects the credential expiry. Only session-token (STS) credentials are cached -- raw long-lived IAM keys are never stored. Default false.",
   "persist-session": false
 }

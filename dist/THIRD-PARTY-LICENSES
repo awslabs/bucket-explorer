@@ -34,7 +34,7 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
 ================================================================================
 
 --------------------------------------------------------------------------------
-1.1 Packages (36)
+1.1 Packages (37)
 --------------------------------------------------------------------------------
 
 * @aws-crypto/crc32 @ 5.2.0
@@ -76,6 +76,11 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/checksums
+
+* @aws-sdk/client-cognito-identity @ 3.1068.0
+  License:   Apache-2.0
+  Copyright: Amazon.com, Inc. or its affiliates
+  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-cognito-identity
 
 * @aws-sdk/client-iam @ 3.1068.0
   License:   Apache-2.0
@@ -230,8 +235,9 @@ The following bundled packages are licensed under the Apache License, Version
   @aws-crypto/crc32, @aws-crypto/crc32c, @aws-crypto/sha1-browser,
   @aws-crypto/sha256-browser, @aws-crypto/sha256-js,
   @aws-crypto/supports-web-crypto, @aws-crypto/util, @aws-sdk/checksums,
-  @aws-sdk/client-iam, @aws-sdk/client-s3, @aws-sdk/client-sts, @aws-sdk/core,
-  @aws-sdk/lib-storage, @aws-sdk/middleware-flexible-checksums,
+  @aws-sdk/client-cognito-identity, @aws-sdk/client-iam, @aws-sdk/client-s3,
+  @aws-sdk/client-sts, @aws-sdk/core, @aws-sdk/lib-storage,
+  @aws-sdk/middleware-flexible-checksums,
   @aws-sdk/middleware-sdk-s3, @aws-sdk/s3-request-presigner,
   @aws-sdk/signature-v4-multi-region, @aws-sdk/util-locate-window,
   @aws-sdk/xml-builder, @smithy/core, @smithy/fetch-http-handler,

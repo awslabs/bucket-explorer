@@ -24,6 +24,11 @@ const expected = {
   STS: ["STSClient", "GetSessionTokenCommand"],
   LibStorage: ["Upload"],
   S3Presigner: ["getSignedUrl"],
+  CognitoIdentity: [
+    "CognitoIdentityClient",
+    "GetIdCommand",
+    "GetCredentialsForIdentityCommand",
+  ],
 };
 
 const missing = [];
