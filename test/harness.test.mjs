@@ -1,6 +1,6 @@
 // Phase 0 self-test: proves the harness can load the real app modules under
 // Node and make them work with the "fake AWS SDK". If this fails, every
-// later phase is ambiguous - so we better get this phase right 
+// later phase is ambiguous - so we better get this phase right
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

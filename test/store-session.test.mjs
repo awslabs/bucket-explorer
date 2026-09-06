@@ -15,7 +15,6 @@
 // applySettings, signInWithOidc, restoreSession, selectRole, signOut) and
 // asserted on observable state: sessionStorage contents and `state`.
 
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

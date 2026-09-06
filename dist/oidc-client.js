@@ -13,7 +13,9 @@
 //
 // The corresponding popup-side code lives in callback.html.
 //
-/* global window, fetch, sessionStorage, crypto, TextEncoder, btoa, atob */
+// Browser globals used here: window, fetch, sessionStorage, crypto,
+// TextEncoder, btoa, atob. (No /* global */ directive needed -- the ESLint
+// config supplies the browser globals.)
 
 (function (global) {
     'use strict';
@@ -74,12 +76,15 @@
         return new Promise((resolve, reject) => {
             let done = false;
             let bc = null;
+            // Declared up front: finish() and the timeout reference each other,
+            // and finish() only ever runs after the assignment below.
+            let timeout = null;
             function finish(fn, arg) {
                 if (done) return;
                 done = true;
                 clearTimeout(timeout);
                 window.removeEventListener('message', onMessage);
-                try { if (bc) bc.close(); } catch (e) { /* ignore */ }
+                try { if (bc) bc.close(); } catch { /* ignore */ }
                 fn(arg);
             }
             const handlePayload = (data) => {
@@ -90,10 +95,12 @@
                     finish(resolve, { code: data.code, state: data.state });
                 }
             };
-            const onMessage = (e) => {
+            // A function declaration (not an arrow) so it is hoisted above
+            // finish(), which removes this exact listener.
+            function onMessage(e) {
                 if (e.origin !== window.location.origin) return;
                 handlePayload(e.data);
-            };
+            }
             window.addEventListener('message', onMessage);
 
             try {
@@ -101,9 +108,9 @@
                     bc = new BroadcastChannel('oidc-callback-' + state);
                     bc.onmessage = (e) => handlePayload(e.data);
                 }
-            } catch (e) { /* ignore, fall back to postMessage only */ }
+            } catch { /* ignore, fall back to postMessage only */ }
 
-            const timeout = setTimeout(() => {
+            timeout = setTimeout(() => {
                 finish(reject, new Error('Sign-in timed out. Close the popup and try again.'));
             }, TIMEOUT_MS);
         });
