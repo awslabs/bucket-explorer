@@ -63,13 +63,30 @@ Other useful scripts:
 ```bash
 npm test                      # code-level test suite (node --test) + SDK bundle smoke test
 npm run lint                  # ESLint over the whole repository
+npm run test:licenses         # check THIRD-PARTY-LICENSES is in sync with its generator
 node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as part of npm test)
 ```
 
-The test suite runs the app's real modules under Node against a fake AWS SDK
-and a minimal fake browser environment (no browser, no extra dependencies);
-see the `test/` directory. It covers the session-persistence security
-invariants and the OIDC popup client (PKCE, CSRF and origin defenses).
+### Tests
+
+`npm test` runs 95 tests with Node's built-in runner. There is no browser and
+no test framework: the app's **real** modules are loaded under Node against a
+fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
+new dependencies are needed and no network call is ever made. What it covers:
+
+| File | Area |
+|------|------|
+| `test/harness.test.mjs` | the fakes themselves, so a harness bug cannot be mistaken for a passing test |
+| `test/store-session.test.mjs` | session-persistence security: raw IAM keys and the OIDC `id_token` never reach `sessionStorage`, expiry handling, sign-out |
+| `test/oidc-client.test.mjs` | the PKCE popup client: S256 challenge, no client secret, CSRF `state` and origin defenses |
+| `test/s3-service.test.mjs` | the AWS layer: client config, presigning, retry/backoff, delete batching, download strategies |
+| `test/store-oidc.test.mjs` | OIDC orchestration: config validation, role claims, role switching |
+| `test/utils.test.mjs` | date/path/size helpers and drag-and-drop directory expansion |
+
+Not covered: the Vue components (would need a DOM implementation or a real
+browser) and anything requiring a real browser or IdP, so the sign-in popup,
+the streaming download path and large uploads still warrant a manual check
+before a release.
 
 To try it locally, serve the repository root and open it in a browser:
 
