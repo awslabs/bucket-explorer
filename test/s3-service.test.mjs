@@ -1,0 +1,548 @@
+// Phase 3: the AWS service layer (app/s3-service.js).
+//
+// What is tested here:
+//   - client construction: WHEN_REQUIRED checksum config (the multipart
+//     upload fix), region/credentials wiring, clock-skew correction;
+//   - presign parameters: short click-to-open expiry, attachment
+//     disposition with filename quote-stripping, the native-download anchor;
+//   - retry/backoff: which errors retry, how many attempts, what surfaces;
+//   - delete batching: the 1000-key S3 limit, dedup, folder expansion in
+//     folder view vs flat view, per-key error accounting;
+//   - download strategies: File System Access detection, streamed download
+//     with progress + abort, the buffered fallback, native download.
+//
+// s3CallWithRetry, deleteBatch and listAndDeletePrefix are module-private;
+// they are exercised through the public deleteObjects/listAllUnderPrefix.
+// Real implementations in use: TransformStream, ReadableStream and
+// WritableStream are Node's (the streaming tests move real bytes).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createFakeAwsSdk, withHeaders } from './helpers/fake-aws-sdk.mjs';
+import { installBrowserEnv, freshImport } from './helpers/browser-env.mjs';
+
+const CREDS = { accessKeyId: 'ASIASVCTEST', secretAccessKey: 'svc-test-secret', sessionToken: 'svc-token' };
+
+// Fresh fake + env + service module per test: s3-service reads window.AwsSdk
+// at import time, so the fake must be installed before freshImport().
+async function setup(options = {}) {
+    const fake = createFakeAwsSdk();
+    const env = installBrowserEnv({ sdk: fake.sdk, ...options });
+    const svc = await freshImport('s3-service.js');
+    svc.awsState.update({ region: 'eu-central-1', credentials: CREDS });
+    return { fake, env, svc };
+}
+
+function awsError(name, extra = {}) {
+    const err = new Error(name);
+    err.name = name;
+    return Object.assign(err, extra);
+}
+
+// ---------------------------------------------------------------------------
+// Client construction
+// ---------------------------------------------------------------------------
+
+test('S3 clients are built with WHEN_REQUIRED checksums, region and the active credentials', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        svc.awsState.s3();
+        const cfg = fake.clientConfigs.s3.at(-1);
+        // The documented fix: the SDK's default per-part CRC32 checksums break
+        // browser multipart uploads unless the bucket CORS allows the header.
+        assert.equal(cfg.requestChecksumCalculation, 'WHEN_REQUIRED');
+        assert.equal(cfg.responseChecksumValidation, 'WHEN_REQUIRED');
+        assert.equal(cfg.region, 'eu-central-1');
+        assert.equal(cfg.credentials.sessionToken, CREDS.sessionToken);
+
+        // The checksum overrides are S3-specific; IAM/STS clients get the
+        // plain shared config.
+        svc.awsState.sts();
+        const stsCfg = fake.clientConfigs.sts.at(-1);
+        assert.equal(stsCfg.requestChecksumCalculation, undefined);
+        assert.equal(stsCfg.credentials.accessKeyId, CREDS.accessKeyId);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('clients carry no credentials entry until credentials are provided', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        svc.awsState.update({ credentials: null });
+        svc.awsState.s3();
+        const cfg = fake.clientConfigs.s3.at(-1);
+        assert.equal('credentials' in cfg, false);
+
+        // Credentials without an accessKeyId are treated as none.
+        svc.awsState.update({ credentials: { secretAccessKey: 'only-half' } });
+        svc.awsState.s3();
+        assert.equal('credentials' in fake.clientConfigs.s3.at(-1), false);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('correctClockSkew reads the Date header and applies systemClockOffset to later clients', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        // S3 believes it is 2 minutes earlier than this machine.
+        const skewMs = 120000;
+        fake.on('HeadBucketCommand', withHeaders({}, { date: new Date(Date.now() - skewMs).toUTCString() }));
+
+        await svc.correctClockSkew('my-bucket');
+
+        assert.equal(fake.callsOf('HeadBucketCommand').length, 1);
+        svc.awsState.s3(); // a client built AFTER the correction
+        const offset = fake.clientConfigs.s3.at(-1).systemClockOffset;
+        // toUTCString has 1s granularity; allow generous slack.
+        assert.ok(Math.abs(offset - skewMs) < 5000, `offset ${offset} should be ~${skewMs}`);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('correctClockSkew is non-fatal when HeadBucket fails', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.on('HeadBucketCommand', awsError('AccessDenied'));
+        await svc.correctClockSkew('my-bucket'); // must not throw
+        svc.awsState.s3();
+        assert.equal(fake.clientConfigs.s3.at(-1).systemClockOffset, 0);
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Presigned URLs + native download
+// ---------------------------------------------------------------------------
+
+test('presigned click-to-open URLs default to a 15s expiry and no content disposition', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const url = await svc.getSignedDownloadUrl('my-bucket', 'docs/report.pdf');
+        assert.ok(url.startsWith('https://presigned.invalid/'));
+        assert.equal(fake.presignCalls.length, 1);
+        const call = fake.presignCalls[0];
+        assert.equal(call.command, 'GetObjectCommand');
+        assert.equal(call.options.expiresIn, 15);
+        assert.deepEqual(call.input, { Bucket: 'my-bucket', Key: 'docs/report.pdf' });
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('attachment downloads force a content disposition and strip quotes from the filename', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        // A double quote in the filename could otherwise break out of the
+        // quoted filename= parameter of the disposition header.
+        await svc.getSignedDownloadUrl('my-bucket', 'k', 3600, { attachmentFilename: 'evil".txt' });
+        const call = fake.presignCalls[0];
+        assert.equal(call.options.expiresIn, 3600);
+        assert.equal(call.input.ResponseContentDisposition, 'attachment; filename="evil.txt"');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('nativeDownloadObject clicks a temporary noopener anchor with a 1h attachment URL', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        await svc.nativeDownloadObject('my-bucket', 'folder/sub/file.txt');
+
+        const call = fake.presignCalls[0];
+        assert.equal(call.options.expiresIn, 3600);
+        assert.equal(call.input.ResponseContentDisposition, 'attachment; filename="folder_sub_file.txt"');
+
+        const anchor = env.document.__created.at(-1);
+        assert.equal(anchor.tagName, 'A');
+        assert.equal(anchor.download, 'folder_sub_file.txt');
+        assert.equal(anchor.rel, 'noopener noreferrer');
+        assert.ok(anchor.href.startsWith('https://presigned.invalid/'));
+        assert.equal(anchor.clicked, 1);
+        assert.equal(anchor.removed, true, 'the anchor is cleaned up');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('key2filename flattens keys into safe filenames', async () => {
+    const { env, svc } = await setup();
+    try {
+        assert.equal(svc.key2filename('folder/sub/file.txt'), 'folder_sub_file.txt');
+        assert.equal(svc.key2filename('folder/'), 'folder');
+        assert.equal(svc.key2filename('a//b'), 'a_b');
+        assert.equal(svc.key2filename('///'), 'download');
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Retry / backoff (via the public deleteObjects)
+// ---------------------------------------------------------------------------
+
+test('throttling errors are retried with backoff until the call succeeds', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        env.fastTimers(); // collapse the exponential backoff sleeps
+        fake.queue('DeleteObjectsCommand', [
+            awsError('SlowDown'),
+            awsError('InternalError', { $metadata: { httpStatusCode: 503 } }),
+            {}, // third attempt succeeds
+        ]);
+
+        const total = await svc.deleteObjects({
+            Bucket: 'my-bucket',
+            objects: [{ key: 'a.txt', isFolder: false }],
+            delimiter: '/',
+        });
+
+        assert.equal(total, 1);
+        assert.equal(fake.callsOf('DeleteObjectsCommand').length, 3);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('non-retryable errors surface immediately without retries', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        env.fastTimers();
+        fake.on('DeleteObjectsCommand', awsError('AccessDenied'));
+
+        await assert.rejects(
+            () => svc.deleteObjects({ Bucket: 'b', objects: [{ key: 'a.txt' }], delimiter: '/' }),
+            (err) => err.name === 'AccessDenied',
+        );
+        assert.equal(fake.callsOf('DeleteObjectsCommand').length, 1, 'AccessDenied must not be retried');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('retries stop after five attempts and the last error surfaces', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        env.fastTimers();
+        fake.on('DeleteObjectsCommand', awsError('SlowDown')); // fails forever
+
+        await assert.rejects(
+            () => svc.deleteObjects({ Bucket: 'b', objects: [{ key: 'a.txt' }], delimiter: '/' }),
+            (err) => err.name === 'SlowDown',
+        );
+        // attempt 0 + 5 retries = 6 calls, then give up.
+        assert.equal(fake.callsOf('DeleteObjectsCommand').length, 6);
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Delete batching
+// ---------------------------------------------------------------------------
+
+test('deletes are batched at the S3 limit of 1000 keys with cumulative progress', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const objects = Array.from({ length: 1500 }, (_, i) => ({ key: `k/${i}.bin`, isFolder: false }));
+        const progress = [];
+
+        const total = await svc.deleteObjects({
+            Bucket: 'my-bucket',
+            objects,
+            delimiter: '/',
+            onProgress: (n) => progress.push(n),
+        });
+
+        assert.equal(total, 1500);
+        const inputs = fake.inputsOf('DeleteObjectsCommand');
+        assert.equal(inputs.length, 2);
+        assert.equal(inputs[0].Delete.Objects.length, 1000, 'first batch at the hard limit');
+        assert.equal(inputs[1].Delete.Objects.length, 500);
+        assert.equal(inputs[0].Delete.Quiet, true);
+        assert.deepEqual(progress, [1000, 1500]);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('duplicate keys in a selection are deleted only once', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const total = await svc.deleteObjects({
+            Bucket: 'b',
+            objects: [{ key: 'a.txt' }, { key: 'a.txt' }, { key: 'b.txt' }],
+            delimiter: '/',
+        });
+        assert.equal(total, 2);
+        assert.deepEqual(
+            fake.inputsOf('DeleteObjectsCommand')[0].Delete.Objects.map((o) => o.Key),
+            ['a.txt', 'b.txt'],
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('folder selections in folder view are deleted page by page, keeping order coherent', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.queue('ListObjectsV2Command', [
+            {
+                Contents: [{ Key: 'docs/a.txt' }, { Key: 'docs/b.txt' }],
+                IsTruncated: true,
+                NextContinuationToken: 'page-2',
+            },
+            { Contents: [{ Key: 'docs/c.txt' }], IsTruncated: false },
+        ]);
+        const progress = [];
+
+        // An individual key before and after the folder: the buffer must be
+        // flushed before the folder streams, so progress stays coherent.
+        const total = await svc.deleteObjects({
+            Bucket: 'my-bucket',
+            objects: [{ key: 'solo1.txt' }, { key: 'docs/', isFolder: true }, { key: 'solo2.txt' }],
+            delimiter: '/',
+            onProgress: (n) => progress.push(n),
+        });
+
+        assert.equal(total, 5);
+        const listInputs = fake.inputsOf('ListObjectsV2Command');
+        assert.equal(listInputs.length, 2);
+        assert.equal(listInputs[0].Prefix, 'docs/');
+        assert.equal(listInputs[0].MaxKeys, 1000);
+        assert.equal(listInputs[1].ContinuationToken, 'page-2', 'pagination token echoed back');
+
+        const deleteInputs = fake.inputsOf('DeleteObjectsCommand').map((i) => i.Delete.Objects.map((o) => o.Key));
+        assert.deepEqual(deleteInputs, [
+            ['solo1.txt'], // flushed before the folder
+            ['docs/a.txt', 'docs/b.txt'], // folder page 1
+            ['docs/c.txt'], // folder page 2
+            ['solo2.txt'], // final flush
+        ]);
+        assert.deepEqual(progress, [1, 3, 4, 5]);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('folder keys are not expanded in flat view', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const total = await svc.deleteObjects({
+            Bucket: 'b',
+            objects: [{ key: 'docs/', isFolder: true }],
+            delimiter: '', // flat listing: the folder row IS the zero-byte object
+        });
+        assert.equal(total, 1);
+        assert.equal(fake.callsOf('ListObjectsV2Command').length, 0, 'no expansion listing');
+        assert.deepEqual(fake.inputsOf('DeleteObjectsCommand')[0].Delete.Objects, [{ Key: 'docs/' }]);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('per-key delete errors reduce the reported count', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.on('DeleteObjectsCommand', {
+            Errors: [{ Key: 'b.txt', Code: 'AccessDenied' }],
+        });
+        const total = await svc.deleteObjects({
+            Bucket: 'b',
+            objects: [{ key: 'a.txt' }, { key: 'b.txt' }, { key: 'c.txt' }],
+            delimiter: '/',
+        });
+        assert.equal(total, 2, 'three attempted, one failed');
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Selection expansion (download path)
+// ---------------------------------------------------------------------------
+
+test('expandSelectionToObjects flattens folders, skips placeholders and dedups', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.queue('ListObjectsV2Command', [
+            {
+                Contents: [
+                    { Key: 'docs/', Size: 0 }, // zero-byte folder placeholder: skipped
+                    { Key: 'docs/a.txt', Size: 11 },
+                    { Key: 'docs/deep/b.txt', Size: 22 },
+                ],
+                IsTruncated: false,
+            },
+        ]);
+
+        const flat = await svc.expandSelectionToObjects({
+            Bucket: 'my-bucket',
+            objects: [
+                { key: 'docs/a.txt', isFolder: false, size: 11 }, // also inside the folder -> dedup
+                { key: 'docs/', isFolder: true },
+            ],
+        });
+
+        assert.deepEqual(flat, [
+            { key: 'docs/a.txt', size: 11 },
+            { key: 'docs/deep/b.txt', size: 22 },
+        ]);
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Download strategies
+// ---------------------------------------------------------------------------
+
+test('downloadSupportsFileSystem detects the File System Access API', async () => {
+    const plain = await setup();
+    try {
+        assert.equal(plain.svc.downloadSupportsFileSystem(), false);
+    } finally {
+        plain.env.uninstall();
+    }
+
+    const chromium = await setup({ fileSystemAccess: true });
+    try {
+        assert.equal(chromium.svc.downloadSupportsFileSystem(), true);
+    } finally {
+        chromium.env.uninstall();
+    }
+});
+
+test('streamObjectToWritable pipes real bytes with cumulative progress', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        const body = new ReadableStream({
+            start(controller) {
+                controller.enqueue(new Uint8Array([1, 2, 3]));
+                controller.enqueue(new Uint8Array([4, 5]));
+                controller.close();
+            },
+        });
+        env.route('https://presigned.invalid/object', {
+            ok: true, status: 200, headers: { get: () => null }, body,
+        });
+
+        const written = [];
+        const writable = new WritableStream({
+            write(chunk) {
+                written.push(...chunk);
+            },
+        });
+        const progress = [];
+        const controller = new AbortController();
+
+        await svc.streamObjectToWritable({
+            Bucket: 'my-bucket',
+            Key: 'big.bin',
+            size: 5,
+            writable,
+            onProgress: (loaded, total) => progress.push([loaded, total]),
+            signal: controller.signal,
+        });
+
+        assert.deepEqual(written, [1, 2, 3, 4, 5], 'the exact bytes reach the writable');
+        assert.deepEqual(progress, [[3, 5], [5, 5]]);
+        // The presign uses the long download expiry, and the abort signal is
+        // handed to fetch (cancel support for large transfers).
+        assert.equal(fake.presignCalls[0].options.expiresIn, 3600);
+        assert.equal(env.fetchCalls.at(-1).init.signal, controller.signal);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('an abort signal cancels a streaming download mid-transfer', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        const controller = new AbortController();
+        // An endless source: only an abort can end this transfer.
+        const body = new ReadableStream({
+            pull(streamController) {
+                streamController.enqueue(new Uint8Array(1024));
+            },
+        });
+        env.route('https://presigned.invalid/object', {
+            ok: true, status: 200, headers: { get: () => null }, body,
+        });
+        const writable = new WritableStream({ write() {} });
+
+        await assert.rejects(
+            () => svc.streamObjectToWritable({
+                Bucket: 'b',
+                Key: 'huge.bin',
+                size: 0,
+                writable,
+                onProgress: () => controller.abort(), // abort after the first chunk
+                signal: controller.signal,
+            }),
+            (err) => err.name === 'AbortError',
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('streamObjectToWritable surfaces HTTP failures with the status code', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        env.route('https://presigned.invalid/object', { ok: false, status: 403 });
+
+        await assert.rejects(
+            () => svc.streamObjectToWritable({
+                Bucket: 'b', Key: 'k', size: 1, writable: new WritableStream({ write() {} }),
+            }),
+            (err) => /Download failed \(HTTP 403\)/.test(err.message) && err.statusCode === 403,
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('streamObjectToWritable falls back to a buffered write without a streaming body', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        const payload = new Uint8Array([9, 8, 7]);
+        env.route('https://presigned.invalid/object', {
+            ok: true,
+            status: 200,
+            headers: { get: (h) => (h === 'content-length' ? '3' : null) },
+            // No .body at all -> the arrayBuffer fallback path.
+            arrayBuffer: async () => payload.buffer,
+        });
+
+        const written = [];
+        const writable = new WritableStream({
+            write(chunk) {
+                written.push(...chunk);
+            },
+        });
+        const progress = [];
+
+        await svc.streamObjectToWritable({
+            Bucket: 'b',
+            Key: 'k',
+            size: undefined, // total comes from the content-length header
+            writable,
+            onProgress: (loaded, total) => progress.push([loaded, total]),
+        });
+
+        assert.deepEqual(written, [9, 8, 7]);
+        assert.deepEqual(progress, [[3, 3]]);
+    } finally {
+        env.uninstall();
+    }
+});
