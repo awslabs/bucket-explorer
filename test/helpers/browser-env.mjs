@@ -159,13 +159,35 @@ export function installBrowserEnv(options = {}) {
         return { ok: false, status: 404, async json() { throw new Error(`unrouted fetch: ${key}`); } };
     }
 
+    // window event listeners (oidc-client.js registers a 'message' listener
+    // and removes it again; the popup result arrives as a message event).
+    const listeners = new Map(); // type -> Set of callbacks
+    const openedWindows = [];
+    // Mutable so env.popupBlocked can toggle it after install (same pattern
+    // as currentConfig: window.open closes over it, env exposes accessors).
+    let popupBlocked = false;
+
     const window = {
         AwsSdk: sdk,
         location: { origin, pathname, href: `${origin}${pathname}` },
         sessionStorage,
         document,
         fetch: fetchImpl,
-        open() {},
+        addEventListener(type, cb) {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type).add(cb);
+        },
+        removeEventListener(type, cb) {
+            listeners.get(type)?.delete(cb);
+        },
+        // Records every popup the app opens; returns a stub popup handle.
+        // Set env.popupBlocked = true to simulate a popup blocker (=> null).
+        open(url, name, features) {
+            if (popupBlocked) return null;
+            const popup = { url: String(url), name, features, closed: false, close() { popup.closed = true; } };
+            openedWindows.push(popup);
+            return popup;
+        },
     };
     if (oidcClient) window.OidcClient = oidcClient;
     if (fileSystemAccess) window.showDirectoryPicker = async () => ({});
@@ -180,13 +202,71 @@ export function installBrowserEnv(options = {}) {
     setGlobal('setInterval', () => 0);
     setGlobal('clearInterval', () => {});
 
+    // Timers stay REAL but are tracked, and any still pending are cleared on
+    // uninstall(). Discovered via mutation testing: a test that fails before
+    // the OIDC callback is delivered abandons the client's 5-minute watchdog
+    // setTimeout, which kept the whole test process alive for minutes.
+    const realSetTimeout = globalThis.setTimeout;
+    const pendingTimers = new Set();
+    setGlobal('setTimeout', (fn, ms, ...args) => {
+        const handle = realSetTimeout(fn, ms, ...args);
+        pendingTimers.add(handle);
+        return handle;
+    });
+    restores.push(() => {
+        for (const handle of pendingTimers) clearTimeout(handle);
+        pendingTimers.clear();
+    });
+
+    // Same idea for BroadcastChannel (Node's real implementation): an open
+    // channel refs the event loop, and an abandoned sign-in leaves one open.
+    // Instances created while the env is installed are closed on uninstall.
+    if (typeof BroadcastChannel === 'function') {
+        const RealBroadcastChannel = BroadcastChannel;
+        const openChannels = new Set();
+        setGlobal('BroadcastChannel', class extends RealBroadcastChannel {
+            constructor(name) {
+                super(name);
+                openChannels.add(this);
+            }
+        });
+        restores.push(() => {
+            for (const channel of openChannels) {
+                try { channel.close(); } catch { /* already closed */ }
+            }
+            openChannels.clear();
+        });
+    }
+
     const env = {
         window,
         sessionStorage,
         document,
         fetchCalls,
+        openedWindows,
+        get popupBlocked() {
+            return popupBlocked;
+        },
+        set popupBlocked(v) {
+            popupBlocked = v;
+        },
         get config() {
             return currentConfig;
+        },
+
+        // Deliver a window 'message' event, as callback.html's
+        // window.opener.postMessage would. `origin` defaults to the app's own
+        // origin; pass a different one to simulate a foreign sender.
+        dispatchMessage(data, messageOrigin = origin) {
+            for (const cb of [...(listeners.get('message') ?? [])]) {
+                cb({ origin: messageOrigin, data });
+            }
+        },
+
+        // Number of listeners currently registered for an event type
+        // (lets tests assert listener cleanup).
+        listenerCount(type) {
+            return listeners.get(type)?.size ?? 0;
         },
 
         // Change what 'config.json' returns (null => absent) before importing
@@ -203,13 +283,13 @@ export function installBrowserEnv(options = {}) {
         // Make setTimeout fire immediately so retry/backoff paths run instantly.
         // Returns a restore function; also restored by uninstall().
         fastTimers() {
-            const realSetTimeout = globalThis.setTimeout;
+            const previousSetTimeout = globalThis.setTimeout;
             globalThis.setTimeout = (fn) => {
                 if (typeof fn === 'function') fn();
                 return 0;
             };
             const restore = () => {
-                globalThis.setTimeout = realSetTimeout;
+                globalThis.setTimeout = previousSetTimeout;
             };
             restores.push(restore);
             return restore;

@@ -155,3 +155,67 @@ test('harness: uninstall removes the globals it installed', async () => {
     assert.equal(typeof globalThis.window, 'undefined');
     assert.equal(typeof globalThis.sessionStorage, 'undefined');
 });
+
+test('harness: window message events dispatch with an origin and can be removed', async () => {
+    const env = installBrowserEnv({});
+    try {
+        const seen = [];
+        const cb = (e) => seen.push([e.origin, e.data]);
+        globalThis.window.addEventListener('message', cb);
+        assert.equal(env.listenerCount('message'), 1);
+
+        env.dispatchMessage({ hello: 1 });
+        env.dispatchMessage({ hello: 2 }, 'https://foreign.example');
+        assert.deepEqual(seen, [
+            ['https://explorer.example', { hello: 1 }],
+            ['https://foreign.example', { hello: 2 }],
+        ]);
+
+        globalThis.window.removeEventListener('message', cb);
+        assert.equal(env.listenerCount('message'), 0);
+        env.dispatchMessage({ hello: 3 });
+        assert.equal(seen.length, 2, 'a removed listener must not fire');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('harness: window.open records popups and can simulate a popup blocker', async () => {
+    const env = installBrowserEnv({});
+    try {
+        const popup = globalThis.window.open('https://idp.example/authorize?x=1', 'aws-signin', 'width=520');
+        assert.equal(env.openedWindows.length, 1);
+        assert.equal(popup.url, 'https://idp.example/authorize?x=1');
+        assert.equal(popup.name, 'aws-signin');
+        assert.equal(popup.closed, false);
+        popup.close();
+        assert.equal(popup.closed, true);
+
+        env.popupBlocked = true;
+        assert.equal(globalThis.window.open('https://idp.example/authorize'), null);
+        assert.equal(env.openedWindows.length, 1, 'a blocked popup is not recorded');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('harness: uninstall clears timers armed while the env was installed', async () => {
+    const env = installBrowserEnv({});
+    let fired = false;
+    setTimeout(() => { fired = true; }, 5);
+    env.uninstall();
+    // Wait past the timer's due time on the restored real setTimeout: a
+    // cleared timer must never fire (this is what stops an abandoned OIDC
+    // watchdog from keeping the process alive).
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(fired, false);
+});
+
+test('harness: uninstall closes BroadcastChannels opened while installed', async () => {
+    const env = installBrowserEnv({});
+    const channel = new BroadcastChannel('harness-cleanup-check');
+    env.uninstall();
+    // Posting on a closed channel throws; if this does not throw, the channel
+    // was left open and would ref the event loop.
+    assert.throws(() => channel.postMessage('x'));
+});

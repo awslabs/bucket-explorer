@@ -21,7 +21,7 @@ const expected = {
         'DeleteObjectsCommand',
     ],
     IAM: ['IAMClient', 'ListMFADevicesCommand'],
-    STS: ['STSClient', 'GetSessionTokenCommand'],
+    STS: ['STSClient', 'GetSessionTokenCommand', 'AssumeRoleWithWebIdentityCommand'],
     LibStorage: ['Upload'],
     S3Presigner: ['getSignedUrl'],
     CognitoIdentity: [

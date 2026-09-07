@@ -61,9 +61,15 @@ npm run build:bundled  # same, but self-host Vue/Bootstrap/Font Awesome (no exte
 Other useful scripts:
 
 ```bash
-npm run lint                  # ESLint over app/
-node scripts/smoke-test.mjs   # verify the bundled SDK exports
+npm test                      # code-level test suite (node --test) + SDK bundle smoke test
+npm run lint                  # ESLint over the whole repository
+node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as part of npm test)
 ```
+
+The test suite runs the app's real modules under Node against a fake AWS SDK
+and a minimal fake browser environment (no browser, no extra dependencies);
+see the `test/` directory. It covers the session-persistence security
+invariants and the OIDC popup client (PKCE, CSRF and origin defenses).
 
 To try it locally, serve the repository root and open it in a browser:
 
