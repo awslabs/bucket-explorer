@@ -4,10 +4,10 @@
   "description": "AWS JavaScript S3 Explorer",
   "main": "app/main.js",
   "scripts": {
-    "lint": "eslint app",
+    "lint": "eslint .",
     "build": "node build.mjs",
     "build:bundled": "node build.mjs --bundle",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test test/*.test.mjs && node scripts/smoke-test.mjs",
     "test:licenses": "node scripts/test-third-party-licenses.mjs"
   },
   "keywords": [],
