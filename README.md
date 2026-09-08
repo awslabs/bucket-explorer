@@ -264,7 +264,10 @@ Bucket information (CORS + policy):
 ## Limitations
 
 - No silent refresh of expiring credentials - when a session expires, sign in again.
-- One IAM role per deployment (no in-app multi-account/multi-role selection).
+- In the default OIDC mode, one IAM role per deployment. In-app multi-role
+  selection is available with `role-selection: true`, which requires the
+  Cognito User Pool + Identity Pool setup - see
+  [Role selection](#role-selection-multi-role).
 - Browser-only; there is no backend service.
 
 ## License
