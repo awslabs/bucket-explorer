@@ -111,6 +111,9 @@ client is public and uses PKCE - no client secret).
 
 The file is only read if it contains **both** an `idp` and an `aws` block, so enabling `persist-session` today also requires an `idp` section (which in turn surfaces the OIDC option).
 
+**Single-role OIDC (default)** - the app assumes one IAM role via STS
+`AssumeRoleWithWebIdentity`:
+
 ```json
 {
   "idp": {
@@ -124,6 +127,31 @@ The file is only read if it contains **both** an `idp` and an `aws` block, so en
     "roleArn": "arn:aws:iam::111122223333:role/BucketExplorerRole",
     "durationSeconds": 3600
   },
+  "role-selection": false,
+  "persist-session": false
+}
+```
+
+**Multi-role OIDC (`role-selection: true`)** - the app vends credentials
+through a Cognito Identity Pool and shows a role picker;
+`aws.roleArn`/`aws.durationSeconds` are ignored in this mode:
+
+```json
+{
+  "idp": {
+    "authorizeUrl": "https://YOUR-POOL-DOMAIN.auth.us-east-1.amazoncognito.com/oauth2/authorize",
+    "tokenUrl":     "https://YOUR-POOL-DOMAIN.auth.us-east-1.amazoncognito.com/oauth2/token",
+    "clientId":     "YOUR-USER-POOL-APP-CLIENT-ID",
+    "scope":        "openid",
+    "identityProvider": "EntraID"
+  },
+  "aws": {
+    "region": "us-east-1",
+    "identityPoolId": "us-east-1:00000000-0000-0000-0000-000000000000",
+    "identityPoolRegion": "us-east-1",
+    "loginProviderKey": "cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX"
+  },
+  "role-selection": true,
   "persist-session": false
 }
 ```
@@ -132,6 +160,8 @@ The file is only read if it contains **both** an `idp` and an `aws` block, so en
   credentials + view state in `sessionStorage` so a page reload skips
   re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted.
 - `role-selection: true` switches the OIDC path to a **Cognito Identity Pool** flow with a role picker (default `false` keeps the single-role behavior above). See [Role selection](#role-selection-multi-role). When enabled, `aws.roleArn`/`aws.durationSeconds` are ignored and `aws.identityPoolId`, `aws.identityPoolRegion`, and `aws.loginProviderKey` are required instead - the app fails fast with a clear message if they're missing (and, in the default mode, if `aws.roleArn` is missing).
+- `idp.identityProvider` (optional, either mode) is sent as the hosted UI's `identity_provider` parameter, so the sign-in popup skips the IdP chooser and goes straight to that upstream provider (e.g. a Cognito User Pool federated to Entra ID). Omit it to show the chooser as-is.
+- `aws.identityPoolRegion` may differ from `aws.region`: the identity pool can live in another region than the bucket. Multi-role credentials come from the identity pool's enhanced flow and are fixed at ~1 hour (that's why `durationSeconds` does not apply).
 
 ## OIDC sign-in
 
