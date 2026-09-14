@@ -6,6 +6,12 @@
 //
 //   node scripts/test-third-party-licenses.mjs
 //
+// Requires `npm install`: the generator embeds each vendored library's license
+// text read from node_modules, so without the packages installed the render
+// contains the NOT-FOUND guardrail instead and check 2 would fail. That is
+// intentional -- a notices file that can only be regenerated with dependencies
+// present is the same constraint the build has.
+//
 // It only writes to the OS temp dir; it never mutates repo files. It imports
 // the generator's exported functions directly (importing does not trigger the
 // generator's CLI, which is guarded to run only when invoked directly).
@@ -14,10 +20,10 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-    OPTIONAL_LIBS,
+    VENDORED_LIBS,
     BEGIN_MARKER,
     END_MARKER,
-    renderOptionalBlock,
+    renderVendoredBlock,
     updateFile,
     stripMarkersInFile,
 } from './generate-third-party-licenses.mjs';
@@ -37,63 +43,62 @@ function check(name, cond) {
         console.log(`  FAIL  ${name}`);
     }
 }
-const withModes = (bundleKeys) =>
-    OPTIONAL_LIBS.map((l) => ({ ...l, mode: bundleKeys.includes(l.key) ? 'bundle' : 'cdn' }));
 const countMatches = (s, re) => (s.match(re) || []).length;
 
-// 1. Default (all CDN) render.
-const cdn = renderOptionalBlock(OPTIONAL_LIBS);
-check('cdn: Section 2 reports none bundled', cdn.includes('No optional libraries are bundled'));
-check("cdn: three CDN 'Loaded:' entries", countMatches(cdn, /^ {2}Loaded:/gm) === 3);
+// 1. Render: one entry per vendored library, each with its license text.
+const block = renderVendoredBlock();
+check('every vendored library gets an entry', countMatches(block, /^\* /gm) === VENDORED_LIBS.length);
+check("every entry reports its 'Vendored:' path", countMatches(block, /^ {2}Vendored:/gm) === VENDORED_LIBS.length);
 check(
-    'cdn: lists Vue, Bootstrap and Font Awesome',
-    cdn.includes('Vue @') && cdn.includes('Bootstrap @') && cdn.includes('Font Awesome'),
+    'every entry embeds a license block',
+    countMatches(block, /----- LICENSE \(/g) === VENDORED_LIBS.length
+    && countMatches(block, /----- END LICENSE -----/g) === VENDORED_LIBS.length,
 );
-check('cdn: no bundled entries', countMatches(cdn, /^ {2}Bundled:/gm) === 0);
+check(
+    'lists Vue, Bootstrap and Font Awesome',
+    block.includes('Vue @') && block.includes('Bootstrap @') && block.includes('Font Awesome'),
+);
+check('no license text is missing (run npm install if this fails)', !block.includes('LICENSE TEXT NOT FOUND'));
+check('Font Awesome font/icon licenses are called out', block.includes('SIL OFL') && block.includes('CC BY'));
+// No library is referenced over the network any more, so nothing in the notices
+// should point at a CDN.
+check('no CDN references in the notices', !/cdnjs|jsdelivr|unpkg/i.test(block));
 
-// 2. All-bundled render (works whether or not the packages are installed:
-//    each bundled lib gets a license block, either the real text or the
-//    NOT-FOUND guardrail).
-const bundled = renderOptionalBlock(withModes(['vue', 'bootstrap', 'fontawesome']));
-check("bundle: three 'Bundled:' entries", countMatches(bundled, /^ {2}Bundled:/gm) === 3);
-check('bundle: three embedded license blocks', countMatches(bundled, /----- LICENSE \(/g) === 3);
-check('bundle: Section 3 reports none', bundled.includes('No optional libraries are served from CDN'));
-
-// 3. Regression: the committed THIRD-PARTY-LICENSES matches generator output
-//    for the default config. If this fails, run:
+// 2. Regression: the committed THIRD-PARTY-LICENSES matches generator output.
+//    If this fails, run:
 //    node scripts/generate-third-party-licenses.mjs --write THIRD-PARTY-LICENSES
 const sync = path.join(tmp, 'sync');
 copyFileSync(committed, sync);
-updateFile(sync, OPTIONAL_LIBS);
+updateFile(sync);
 check(
     'committed THIRD-PARTY-LICENSES is in sync with the generator',
     readFileSync(sync, 'utf8') === readFileSync(committed, 'utf8'),
 );
 
-// 4. updateFile is idempotent and preserves the markers.
+// 3. updateFile is idempotent and preserves the markers.
 const idem = path.join(tmp, 'idem');
 copyFileSync(committed, idem);
-updateFile(idem, OPTIONAL_LIBS);
+updateFile(idem);
 const once = readFileSync(idem, 'utf8');
-updateFile(idem, OPTIONAL_LIBS);
+updateFile(idem);
 check('updateFile is idempotent', readFileSync(idem, 'utf8') === once);
 check('updateFile preserves both markers', once.includes(BEGIN_MARKER) && once.includes(END_MARKER));
 
-// 5. Marker stripping.
+// 4. Marker stripping.
 const strip = path.join(tmp, 'strip');
 copyFileSync(committed, strip);
 stripMarkersInFile(strip);
 const stripped = readFileSync(strip, 'utf8');
 check('strip removes both markers', !stripped.includes(BEGIN_MARKER) && !stripped.includes(END_MARKER));
-check('strip keeps the section content', stripped.includes('served from CDN'));
+check('strip keeps the section content', stripped.includes('Vendored browser libraries'));
 check('strip leaves no 3+ newline runs', !/\n{3,}/.test(stripped));
 
-// 6. updateFile refuses a file without markers.
+// 5. updateFile refuses a file without markers.
 let threw = false;
 try {
     const nomarks = path.join(tmp, 'nomarks');
     writeFileSync(nomarks, 'no markers here\n');
-    updateFile(nomarks, OPTIONAL_LIBS);
+    updateFile(nomarks);
 } catch {
     threw = true;
 }

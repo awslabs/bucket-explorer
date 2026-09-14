@@ -40,23 +40,30 @@ Bucket Explorer supports three ways to authenticate (there is no anonymous mode)
 
 - **No build step for the app itself.** The Vue 3 application under `app/` is shipped as ES modules and loaded by the browser as-is (via an import map in `index.html`).
 - The **AWS SDK for JavaScript v3** is bundled by esbuild into `vendor/aws-sdk-bundle.js` (committed to the repo) and exposed as a browser global.
-- **Vue 3, Bootstrap 5, and Font Awesome** load from a CDN by default, and can be **self-hosted** into the deployable output (see [Build](#build) - `build:bundled`) for environments with restricted external network access.
+- **Vue 3, Bootstrap 5, and Font Awesome are vendored**, not loaded from a CDN. They are committed under `vendor/` and served from the app's own origin, so the explorer makes **no third-party requests at runtime** and works in environments with restricted external network access. Font Awesome ships `.woff2` webfonts only (~300 KB instead of ~1 MB).
 - OIDC sign-in is a small hand-rolled PKCE client (`oidc-client.js`); there is no third-party auth library and no backend.
 
 ## Build
 
-Building is **optional for deployment** - the AWS SDK is pre-bundled and
-committed (`vendor/aws-sdk-bundle.js`) and the app has no build step, so the repo's runtime files can be deployed as-is (see [Deployment](#deployment)).
-Build with [Node.js](https://nodejs.org/) only to assemble a clean `dist/`, or to self-host the CDN libraries. From the repository root:
+Building is **optional for deployment** - everything the browser loads is
+committed (the SDK bundle and the vendored libraries under `vendor/`) and the app
+has no build step, so the repo's runtime files can be deployed as-is (see
+[Deployment](#deployment)).
+Build with [Node.js](https://nodejs.org/) only to assemble a clean `dist/`, or to refresh `vendor/` after bumping a dependency. From the repository root:
 
 ```bash
-npm install        # once
-npm run build          # assemble dist/ (Vue/Bootstrap/Font Awesome from CDN)
-# or:
-npm run build:bundled  # same, but self-host Vue/Bootstrap/Font Awesome (no external CDN calls)
+npm install    # once
+npm run build  # refresh vendor/ from node_modules and assemble dist/
 ```
 
-`npm run build` produces a `dist/` directory containing exactly the files to deploy: `index.html`, `explorer.css`, `oidc-client.js`, `callback.html`, the whole `app/` tree, `vendor/aws-sdk-bundle.js`, `THIRD-PARTY-LICENSES`, and `config.json` if you created one.
+`npm run build` produces a `dist/` directory containing exactly the files to deploy: `index.html`, `explorer.css`, `oidc-client.js`, `callback.html`, the whole `app/` tree, `vendor/` (the SDK bundle plus Vue, Bootstrap and Font Awesome), `THIRD-PARTY-LICENSES`, and `config.json` if you created one.
+
+The build re-copies the vendored libraries out of `node_modules` on every run and
+fails if an installed version doesn't match the one declared in
+`vendored-libs.mjs`, so the committed assets, the `package.json` pins and the
+license notices cannot drift apart. To bump one of them: change the version in
+both `package.json` and `vendored-libs.mjs`, run `npm install && npm run build`,
+then commit the refreshed `vendor/`, `dist/` and `THIRD-PARTY-LICENSES`.
 
 Other useful scripts:
 
@@ -69,7 +76,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 95 tests with Node's built-in runner. There is no browser and
+`npm test` runs 100 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -213,7 +220,7 @@ so `durationSeconds` does not apply in this mode.
 
 ## Deployment
 
-**No build required.** A ready-to-deploy `dist/` is committed to the repo (the AWS SDK is pre-bundled and the app has no build step), so you can deploy without Node - just upload the contents of `dist/`. Add a `config.json` next to `index.html` if you want OIDC sign-in or session persistence. Rebuild any time with `npm run build` (CDN libraries) or `npm run build:bundled` (self-hosts Vue/Bootstrap/Font Awesome). It's a static site, so any of these work:
+**No build required.** A ready-to-deploy `dist/` is committed to the repo (the AWS SDK is pre-bundled, the browser libraries are vendored, and the app has no build step), so you can deploy without Node - just upload the contents of `dist/`. Add a `config.json` next to `index.html` if you want OIDC sign-in or session persistence. Rebuild any time with `npm run build`. Every asset is served from your own origin, so the app needs no outbound internet access and no CDN origin in a CSP or egress allowlist. It's a static site, so any of these work:
 
 - **S3 static hosting.** Upload `dist/` to an S3 bucket and serve it (S3 website hosting or the REST endpoint). Note this *hosting* bucket is separate from the bucket you browse with the tool.
 - **S3 + CloudFront with OAC (recommended).** Keep the hosting bucket

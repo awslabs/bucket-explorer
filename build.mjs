@@ -1,34 +1,20 @@
 // Bundles the AWS SDK v3 surface used by the explorer into a single browser
-// script that exposes a global `AwsSdk` namespace, then assembles the
-// runtime files (index.html, explorer.css, the Vue app under app/,
-// callback.html, oidc-client.js, optional config.json, and
-// vendor/aws-sdk-bundle.js) into a clean `dist/` directory ready for
-// deployment to S3.
+// script that exposes a global `AwsSdk` namespace, refreshes the vendored
+// browser libraries (Vue, Bootstrap, Font Awesome) in `vendor/` from
+// node_modules, then assembles the runtime files (index.html, explorer.css, the
+// Vue app under app/, callback.html, oidc-client.js, optional config.json, and
+// everything under vendor/) into a clean `dist/` directory ready for deployment
+// to S3.
+//
+// Every runtime asset is served from the app's own origin: there is no CDN
+// mode. `vendor/` is committed, so the repository's runtime files can also be
+// deployed as-is without running this build at all.
 import { build } from 'esbuild';
-import { access, copyFile, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, copyFile, cp, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { updateFile as updateThirdPartyNotices, stripMarkersInFile } from './scripts/generate-third-party-licenses.mjs';
-import { OPTIONAL_LIBS } from './optional-libs.mjs';
-
-// Deploy mode for the optional browser libraries. Default is CDN (Vue,
-// Bootstrap and Font Awesome loaded from a CDN, as index.html ships). Pass
-// `--bundle` to self-host them all into dist/, or `--bundle=vue,bootstrap` to
-// select specific ones.
-const bundleArg = process.argv.find((a) => a === '--bundle' || a.startsWith('--bundle='));
-const knownKeys = new Set(OPTIONAL_LIBS.map((l) => l.key));
-let bundleKeys = [];
-if (bundleArg === '--bundle') {
-    bundleKeys = [...knownKeys];
-} else if (bundleArg) {
-    bundleKeys = bundleArg.slice('--bundle='.length).split(',').map((s) => s.trim()).filter(Boolean);
-}
-for (const k of bundleKeys) {
-    if (!knownKeys.has(k)) {
-        throw new Error(`Unknown --bundle library "${k}"; known: ${[...knownKeys].join(', ')}`);
-    }
-}
-const optionalLibs = OPTIONAL_LIBS.map((l) => ({ ...l, mode: bundleKeys.includes(l.key) ? 'bundle' : 'cdn' }));
-const bundledLibs = optionalLibs.filter((l) => l.mode === 'bundle');
+import { VENDORED_LIBS } from './vendored-libs.mjs';
 
 await mkdir('vendor', { recursive: true });
 
@@ -55,6 +41,40 @@ await build({
 const { size } = await stat(bundlePath);
 console.log(`Built ${bundlePath} (${(size / 1024).toFixed(1)} KB)`);
 
+// Refresh the committed vendor/ copies of the browser libraries from
+// node_modules. Doing it on every build is what keeps the committed assets, the
+// package.json pins and the license notices from drifting apart.
+const vendoredPaths = [];
+for (const lib of VENDORED_LIBS) {
+    // Guard: the installed asset must match the version vendored-libs.mjs
+    // declares, so the served files and the notices stay consistent.
+    const installed = JSON.parse(await readFile(`node_modules/${lib.npmPackage}/package.json`, 'utf8')).version;
+    if (installed !== lib.version) {
+        throw new Error(
+            `${lib.npmPackage} is ${installed} in node_modules but vendored-libs.mjs expects ` +
+            `${lib.version}; install the matching version before building.`);
+    }
+    for (const asset of lib.assets) {
+        const src = `node_modules/${asset.from}`;
+        await mkdir(path.dirname(asset.to), { recursive: true });
+        if (asset.dir) {
+            // Replace the tree so files dropped from `include` (or removed
+            // upstream) don't linger in the committed vendor/ directory.
+            await rm(asset.to, { recursive: true, force: true });
+            await cp(src, asset.to, {
+                recursive: true,
+                filter: asset.include
+                    ? (from) => lstatSync(from).isDirectory() || asset.include.test(from)
+                    : undefined,
+            });
+        } else {
+            await copyFile(src, asset.to);
+        }
+        vendoredPaths.push(asset.to);
+    }
+}
+console.log(`Refreshed vendored libraries in vendor/: ${VENDORED_LIBS.map((l) => l.key).join(', ')}.`);
+
 // Assemble the deployable artifact. Anything not in this list is build/dev
 // tooling and is not needed at runtime.
 await rm('dist', { recursive: true, force: true });
@@ -74,51 +94,18 @@ for (const [src, dest] of requiredFiles) {
     await copyFile(src, dest);
 }
 
-// When --bundle is used, vendor the selected optional libraries into dist/ and
-// repoint index.html at the local copies. The default (CDN) needs none of this.
-for (const lib of bundledLibs) {
-    // Guard: the installed asset must match the version index.html / optional-libs
-    // expect, so the served files and the notices stay consistent.
-    const installed = JSON.parse(await readFile(`node_modules/${lib.npmPackage}/package.json`, 'utf8')).version;
-    if (installed !== lib.version) {
-        throw new Error(
-            `${lib.npmPackage} is ${installed} in node_modules but optional-libs.mjs expects ` +
-            `${lib.version}; install the matching version before a bundled build.`);
-    }
-    for (const asset of lib.assets) {
-        const dest = `dist/${asset.to}`;
-        await mkdir(path.dirname(dest), { recursive: true });
-        if (asset.dir) {
-            await cp(`node_modules/${asset.from}`, dest, { recursive: true });
-        } else {
-            await copyFile(`node_modules/${asset.from}`, dest);
-        }
-    }
-}
-if (bundledLibs.length > 0) {
-    let html = await readFile('dist/index.html', 'utf8');
-    for (const lib of bundledLibs) {
-        for (const rule of lib.html) {
-            if (!html.includes(rule.find)) {
-                // Cosmetic rules (e.g. comment wording) are best-effort; only
-                // functional references (import map, <link>) must be present.
-                if (rule.optional) continue;
-                throw new Error(`Cannot repoint ${lib.title}: expected reference not found in index.html.`);
-            }
-            html = html.replace(rule.find, rule.replace);
-        }
-    }
-    await writeFile('dist/index.html', html);
-    console.log(`Bundled optional libraries into dist/: ${bundledLibs.map((l) => l.key).join(', ')}.`);
-} else {
-    console.log('Optional libraries served from CDN (default).');
+// Mirror the vendored libraries into dist/ at the same relative paths, so the
+// references in index.html work in both the repository and the built output.
+for (const from of vendoredPaths) {
+    const dest = path.join('dist', from);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await cp(from, dest, { recursive: true });
 }
 
-// Regenerate the optional-library notices in the shipped file so they match
-// what THIS build distributes: CDN entries get an attribution line only,
-// bundled entries embed their license text (read from node_modules) in
-// Section 2.
-updateThirdPartyNotices('dist/THIRD-PARTY-LICENSES', optionalLibs);
+// Regenerate the vendored-library notices in the shipped file so the embedded
+// license texts match the versions this build actually copied out of
+// node_modules.
+updateThirdPartyNotices('dist/THIRD-PARTY-LICENSES');
 // The shipped notices don't need the generator's internal anchors; strip them
 // so dist/THIRD-PARTY-LICENSES reads cleanly. The committed source keeps its
 // markers so it can still be regenerated in place.
@@ -137,4 +124,4 @@ try {
     console.log('No config.json present (OIDC will be disabled in dist).');
 }
 
-console.log(`Wrote dist/ (${requiredFiles.length} files + app/): upload these to your S3 bucket.`);
+console.log(`Wrote dist/ (${requiredFiles.length} files + app/ + vendor/): upload these to your S3 bucket.`);

@@ -57,7 +57,7 @@ export default [
         rules: styleRules,
     },
     {
-        // Node-side ES modules: build.mjs, optional-libs.mjs, scripts/, test/.
+        // Node-side ES modules: build.mjs, vendored-libs.mjs, scripts/, test/.
         // nodeBuiltin (not node) because these are real ESM -- no require,
         // __dirname or module.
         files: ['**/*.mjs'],
