@@ -8,7 +8,7 @@
 
 import { state, navigateTo } from '../store.js';
 import {
-    getSignedDownloadUrl, bytesToSize,
+    getSignedDownloadUrl, PRESIGN_TTL, bytesToSize,
     fullpath2filename, prefix2folder, fullpath2pathname, mapStorage, normalizeAwsError,
 } from '../s3-service.js';
 import { fromNow, formatTimestamp } from '../date-utils.js';
@@ -85,7 +85,7 @@ export default {
         },
         async download(row) {
             try {
-                const url = await getSignedDownloadUrl(state.view.bucket, row.key, 15);
+                const url = await getSignedDownloadUrl(state.view.bucket, row.key, PRESIGN_TTL.open);
                 window.open(url, '_blank', 'noopener,noreferrer');
             } catch (err) {
                 state.view.error = normalizeAwsError(err);

@@ -23,7 +23,11 @@ It is a modernized fork/rewrite of the read-only upstream project
   - Chromium browsers stream straight to a folder you choose (File System Access API), preserving structure and handling very large files.
   - Other browsers (Firefox/Safari) download per-object via pre-signed URLs.
 - **Delete** objects and folders (expanded and deleted page by page with
-  retry).
+  retry). Before anything is deleted the dialog **counts the objects the
+  selection really covers** and shows the total size, warns when the bucket is
+  not versioned, requires large deletes to be **confirmed by typing the count**,
+  and can be **stopped mid-delete**. See
+  [Protect the bucket against accidental deletion](#protect-the-bucket-against-accidental-deletion).
 - **Create folders** (zero-byte objects with a trailing slash).
 - **View** a bucket's CORS configuration and bucket policy.
 - **Optional session persistence** with a live **expiry countdown** (amber under 30 min, red under 15 min) and a pre-upload warning so a large upload isn't started against credentials that will expire mid-transfer.
@@ -76,7 +80,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 100 tests with Node's built-in runner. There is no browser and
+`npm test` runs 112 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -249,6 +253,35 @@ A minimal CORS configuration on the target bucket:
 ```
 
 Grant only the S3 actions you need (e.g. `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`) on that bucket to the IAM user or assumed role.
+
+Granting `s3:GetBucketVersioning` as well is recommended but optional: the delete
+dialog uses it to tell you whether a delete is recoverable, and simply says it
+could not check when the permission is missing.
+
+### Protect the bucket against accidental deletion
+
+Deleting a folder in this tool deletes **every object under that prefix**, page by
+page. The delete dialog counts the objects first and shows the real total, and
+above 100 objects it makes you type that number back - but a confirmed delete on
+an unversioned bucket is gone for good. The protection that actually gives you a
+way back is on the bucket, not in the app:
+
+- **Enable versioning** on any bucket you browse with write access. Deletes then
+  write a delete marker instead of destroying data, and objects can be restored
+  by removing that marker. This is the single most useful safeguard here, and the
+  delete dialog will tell you when it is on.
+- **Consider MFA Delete** for buckets holding data you cannot lose. It requires a
+  versioned bucket and can only be turned on by the **bucket owner's root
+  credentials** — not by this app, and not by an IAM user or assumed role. Once
+  on, permanently deleting a version needs an MFA code, which means this app's
+  temporary credentials cannot destroy versions at all. That is the point, and
+  it's also the trade-off: expect version deletes from the tool to fail.
+- **Lifecycle rules or S3 Object Lock** if you need retention guarantees rather
+  than just recoverability.
+- **Scope the credentials** Don't grant `s3:DeleteObject` to a role that only
+  needs to read. The dialog's typed confirmation is a guard against a mis-click,
+  not a permission boundary — anyone holding the credential can call
+  `DeleteObjects` directly.
 
 ## Screenshots
 

@@ -172,6 +172,11 @@ export default {
             if (code === 'AbortError' || this.cancelled) {
                 row.status = 'cancelled';
                 row.message = 'Cancelled';
+            } else if (code === 'ExpiredPresign') {
+                // Must precede the 403 branch: an expired link is also a 403,
+                // not only Access Denied
+                row.status = 'error';
+                row.message = 'Download link expired - retry (check the system clock)';
             } else if (code === 'AccessDenied' || err.statusCode === 403) {
                 row.status = 'error';
                 row.message = 'Access Denied';

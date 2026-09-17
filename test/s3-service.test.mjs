@@ -127,8 +127,28 @@ test('presigned click-to-open URLs default to a 15s expiry and no content dispos
         assert.equal(fake.presignCalls.length, 1);
         const call = fake.presignCalls[0];
         assert.equal(call.command, 'GetObjectCommand');
+        assert.equal(call.options.expiresIn, svc.PRESIGN_TTL.open);
         assert.equal(call.options.expiresIn, 15);
         assert.deepEqual(call.input, { Bucket: 'my-bucket', Key: 'docs/report.pdf' });
+    } finally {
+        env.uninstall();
+    }
+});
+
+// A pre-signed URL is a bearer credential: it reads the object with no AWS
+// identity until it expires, and it persists in browser history and download
+// manager records. These numbers ARE the control, so pin them -- a silent bump
+// back toward an hour is the regression to catch.
+test('presign lifetimes stay at the per-path minimums', async () => {
+    const { env, svc } = await setup();
+    try {
+        assert.deepEqual({ ...svc.PRESIGN_TTL }, { open: 15, stream: 60, attachment: 60 });
+        for (const ttl of Object.values(svc.PRESIGN_TTL)) {
+            assert.ok(ttl <= 60, 'no path may exceed 60s');
+            assert.ok(ttl >= 15, 'below ~15s, clock skew alone expires the URL');
+        }
+        // Frozen so a caller cannot widen the window at runtime.
+        assert.throws(() => { svc.PRESIGN_TTL.stream = 3600; }, TypeError);
     } finally {
         env.uninstall();
     }
@@ -148,13 +168,14 @@ test('attachment downloads force a content disposition and strip quotes from the
     }
 });
 
-test('nativeDownloadObject clicks a temporary noopener anchor with a 1h attachment URL', async () => {
+test('nativeDownloadObject clicks a temporary noopener anchor with a short attachment URL', async () => {
     const { fake, env, svc } = await setup();
     try {
         await svc.nativeDownloadObject('my-bucket', 'folder/sub/file.txt');
 
         const call = fake.presignCalls[0];
-        assert.equal(call.options.expiresIn, 3600);
+        assert.equal(call.options.expiresIn, svc.PRESIGN_TTL.attachment);
+        assert.equal(call.options.expiresIn, 60, 'was 3600 -- the browser owns this transfer, so it cannot go lower');
         assert.equal(call.input.ResponseContentDisposition, 'attachment; filename="folder_sub_file.txt"');
 
         const anchor = env.document.__created.at(-1);
@@ -364,6 +385,302 @@ test('per-key delete errors reduce the reported count', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Recoverability (getBucketVersioning)
+// ---------------------------------------------------------------------------
+//
+// Advisory only: it must never throw, and 'Unknown' must stay distinguishable
+// from 'Disabled' so the UI can say "could not check" instead of claiming the
+// bucket is unversioned.
+
+test('getBucketVersioning reports Enabled and MFA Delete', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.on('GetBucketVersioningCommand', { Status: 'Enabled', MFADelete: 'Enabled' });
+        assert.deepEqual(
+            await svc.getBucketVersioning('b'),
+            { status: 'Enabled', mfaDelete: true },
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('getBucketVersioning treats a missing Status as never-versioned', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        // S3 omits Status entirely on a bucket where versioning was never on.
+        fake.on('GetBucketVersioningCommand', {});
+        assert.deepEqual(
+            await svc.getBucketVersioning('b'),
+            { status: 'Disabled', mfaDelete: false },
+        );
+
+        fake.on('GetBucketVersioningCommand', { Status: 'Suspended' });
+        assert.equal((await svc.getBucketVersioning('b')).status, 'Suspended');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('getBucketVersioning returns Unknown instead of throwing when the permission is denied', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        env.fastTimers();
+        fake.on('GetBucketVersioningCommand', awsError('AccessDenied'));
+
+        // A denied advisory lookup must not block a delete the user may perform.
+        assert.deepEqual(
+            await svc.getBucketVersioning('b'),
+            { status: 'Unknown', mfaDelete: null },
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Cancellation (deleteObjects signal)
+// ---------------------------------------------------------------------------
+
+test('deleteObjects stops a recursive prefix delete when the signal aborts', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const controller = new AbortController();
+        // Page 1 arrives, then the user hits Stop; the abort is observed before
+        // page 2 is listed.
+        fake.on('ListObjectsV2Command', () => {
+            controller.abort();
+            return {
+                Contents: [{ Key: 'docs/a.txt' }],
+                IsTruncated: true,
+                NextContinuationToken: 'page-2',
+            };
+        });
+
+        await assert.rejects(
+            () => svc.deleteObjects({
+                Bucket: 'b',
+                objects: [{ key: 'docs/', isFolder: true }],
+                delimiter: '/',
+                signal: controller.signal,
+            }),
+            (err) => err.name === 'AbortError',
+        );
+
+        // Page 1 was already deleted -- that cannot be recalled -- but the
+        // recursion stopped instead of walking the rest of the prefix.
+        assert.equal(fake.callsOf('DeleteObjectsCommand').length, 1);
+        assert.equal(fake.callsOf('ListObjectsV2Command').length, 1);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('deleteObjects deletes nothing when the signal is already aborted', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const controller = new AbortController();
+        controller.abort();
+
+        await assert.rejects(
+            () => svc.deleteObjects({
+                Bucket: 'b',
+                objects: [{ key: 'a.txt' }, { key: 'docs/', isFolder: true }],
+                delimiter: '/',
+                signal: controller.signal,
+            }),
+            (err) => err.name === 'AbortError',
+        );
+        assert.equal(fake.callsOf('DeleteObjectsCommand').length, 0);
+        assert.equal(fake.callsOf('ListObjectsV2Command').length, 0);
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Delete preflight (previewDelete)
+// ---------------------------------------------------------------------------
+//
+// The security property under test: the number shown before a recursive delete
+// must be the number of objects actually removed, not the number of rows the
+// user selected. Each test pins one way that number could lie.
+
+test('previewDelete counts every key under a prefix across pages, placeholders included', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.queue('ListObjectsV2Command', [
+            {
+                Contents: [
+                    { Key: 'docs/', Size: 0 }, // placeholder: the delete removes it, so it counts
+                    { Key: 'docs/a.txt', Size: 10 },
+                ],
+                IsTruncated: true,
+                NextContinuationToken: 'page-2',
+            },
+            { Contents: [{ Key: 'docs/deep/b.txt', Size: 5 }], IsTruncated: false },
+        ]);
+
+        const preview = await svc.previewDelete({
+            Bucket: 'my-bucket',
+            objects: [{ key: 'docs/', isFolder: true }],
+            delimiter: '/',
+        });
+
+        // One selected row -> three objects. This gap is the whole finding.
+        assert.equal(preview.rowCount, 1);
+        assert.equal(preview.count, 3);
+        assert.equal(preview.bytes, 15);
+        assert.equal(preview.capped, false);
+        assert.equal(preview.rows[0].expanded, true);
+        assert.equal(preview.rows[0].count, 3);
+
+        const inputs = fake.inputsOf('ListObjectsV2Command');
+        assert.equal(inputs.length, 2);
+        assert.equal(inputs[0].Prefix, 'docs/');
+        assert.equal(inputs[1].ContinuationToken, 'page-2', 'pagination token echoed back');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('previewDelete mirrors deleteObjects in flat mode: a folder key is one object, not a prefix', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const preview = await svc.previewDelete({
+            Bucket: 'b',
+            objects: [{ key: 'docs/', isFolder: true, size: 0 }],
+            delimiter: '', // no delimiter -> deleteObjects does not expand either
+        });
+
+        assert.equal(fake.callsOf('ListObjectsV2Command').length, 0, 'no expansion listing');
+        assert.equal(preview.count, 1);
+        assert.equal(preview.rows[0].expanded, false);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('previewDelete stops at the cap and reports the count as a lower bound', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        // A prefix that never stops paginating: 2 keys per page, always truncated.
+        fake.on('ListObjectsV2Command', () => ({
+            Contents: [{ Key: 'big/x', Size: 1 }, { Key: 'big/y', Size: 1 }],
+            IsTruncated: true,
+            NextContinuationToken: 'more',
+        }));
+
+        const preview = await svc.previewDelete({
+            Bucket: 'b',
+            objects: [{ key: 'big/', isFolder: true }],
+            delimiter: '/',
+            cap: 5,
+        });
+
+        assert.equal(preview.capped, true, 'capped marks the count as "at least"');
+        assert.equal(preview.count, 6, '3 pages of 2 -- stops on the page that crosses the cap');
+        assert.equal(fake.callsOf('ListObjectsV2Command').length, 3, 'does not keep walking');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('previewDelete does not double-count a folder selected together with its own contents', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.on('ListObjectsV2Command', {
+            Contents: [{ Key: 'docs/a.txt', Size: 10 }],
+            IsTruncated: false,
+        });
+
+        const preview = await svc.previewDelete({
+            Bucket: 'b',
+            objects: [
+                { key: 'docs/', isFolder: true },
+                { key: 'docs/deep/', isFolder: true }, // nested inside docs/
+                { key: 'docs/a.txt' }, // already covered by docs/
+                { key: 'docs/', isFolder: true }, // exact repeat
+            ],
+            delimiter: '/',
+        });
+
+        assert.equal(preview.rowCount, 1, 'only the outermost prefix survives');
+        assert.equal(preview.count, 1);
+        assert.equal(fake.callsOf('ListObjectsV2Command').length, 1);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('previewDelete reports progress per page so a long count is visible', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.queue('ListObjectsV2Command', [
+            { Contents: [{ Key: 'p/1', Size: 1 }], IsTruncated: true, NextContinuationToken: 't' },
+            { Contents: [{ Key: 'p/2', Size: 2 }], IsTruncated: false },
+        ]);
+
+        const seen = [];
+        const preview = await svc.previewDelete({
+            Bucket: 'b',
+            objects: [{ key: 'p/', isFolder: true }],
+            delimiter: '/',
+            onProgress: (p) => seen.push({ ...p }),
+        });
+
+        assert.deepEqual(seen.map((p) => p.count), [1, 2], 'cumulative, one report per page');
+        assert.equal(seen.at(-1).bytes, 3);
+        assert.equal(preview.count, 2);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('previewDelete aborts between pages when the caller cancels', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const controller = new AbortController();
+        fake.on('ListObjectsV2Command', () => {
+            controller.abort(); // user closes the modal mid-count
+            return { Contents: [{ Key: 'p/1', Size: 1 }], IsTruncated: true, NextContinuationToken: 't' };
+        });
+
+        await assert.rejects(
+            () => svc.previewDelete({
+                Bucket: 'b',
+                objects: [{ key: 'p/', isFolder: true }],
+                delimiter: '/',
+                signal: controller.signal,
+            }),
+            (err) => err.name === 'AbortError',
+        );
+        assert.equal(fake.callsOf('ListObjectsV2Command').length, 1, 'stopped instead of paginating on');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('dedupeDeleteSelection keeps every row when there is no delimiter to expand', async () => {
+    const { env, svc } = await setup();
+    try {
+        const rows = [{ key: 'docs/' }, { key: 'docs/a.txt' }, { key: '' }, null];
+        assert.deepEqual(
+            svc.dedupeDeleteSelection(rows, '').map((r) => r.key),
+            ['docs/', 'docs/a.txt'],
+            'nothing covers anything in flat mode; empty/null rows dropped',
+        );
+        assert.deepEqual(
+            svc.dedupeDeleteSelection(rows, '/').map((r) => r.key),
+            ['docs/'],
+            'with a delimiter the prefix swallows its own contents',
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
 // Selection expansion (download path)
 // ---------------------------------------------------------------------------
 
@@ -453,9 +770,11 @@ test('streamObjectToWritable pipes real bytes with cumulative progress', async (
 
         assert.deepEqual(written, [1, 2, 3, 4, 5], 'the exact bytes reach the writable');
         assert.deepEqual(progress, [[3, 5], [5, 5]]);
-        // The presign uses the long download expiry, and the abort signal is
+        // The presign uses the short stream expiry (S3 authenticates at request
+        // time, so a long transfer is unaffected by it), and the abort signal is
         // handed to fetch (cancel support for large transfers).
-        assert.equal(fake.presignCalls[0].options.expiresIn, 3600);
+        assert.equal(fake.presignCalls[0].options.expiresIn, svc.PRESIGN_TTL.stream);
+        assert.equal(fake.presignCalls[0].options.expiresIn, 60);
         assert.equal(env.fetchCalls.at(-1).init.signal, controller.signal);
     } finally {
         env.uninstall();
@@ -505,6 +824,56 @@ test('streamObjectToWritable surfaces HTTP failures with the status code', async
                 Bucket: 'b', Key: 'k', size: 1, writable: new WritableStream({ write() {} }),
             }),
             (err) => /Download failed \(HTTP 403\)/.test(err.message) && err.statusCode === 403,
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+// With short-lived URLs an expired signature becomes a plausible failure, and it
+// arrives as the same 403 as a real permission denial. Telling them apart keeps
+// the UI from sending the user to fix IAM when the real cause is a late start or
+// a skewed clock.
+test('streamObjectToWritable distinguishes an expired signature from a real denial', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        env.route('https://presigned.invalid/object', {
+            ok: false,
+            status: 403,
+            text: async () => '<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>',
+        });
+
+        await assert.rejects(
+            () => svc.streamObjectToWritable({
+                Bucket: 'b', Key: 'k', size: 1, writable: new WritableStream({ write() {} }),
+            }),
+            (err) => err.code === 'ExpiredPresign'
+                && err.statusCode === 403
+                && /expired before the transfer started/.test(err.message)
+                // The S3 body must not be pasted into the message shown to users.
+                && !/<Error>/.test(err.message),
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('a genuine 403 is not mislabelled as an expired link', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        env.route('https://presigned.invalid/object', {
+            ok: false,
+            status: 403,
+            text: async () => '<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>',
+        });
+
+        await assert.rejects(
+            () => svc.streamObjectToWritable({
+                Bucket: 'b', Key: 'k', size: 1, writable: new WritableStream({ write() {} }),
+            }),
+            (err) => err.code !== 'ExpiredPresign' && err.statusCode === 403,
         );
     } finally {
         env.uninstall();

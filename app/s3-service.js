@@ -158,12 +158,42 @@ export async function correctClockSkew(Bucket) {
     }
 }
 
+// Pre-signed GET lifetimes, one per path
+//
+// A pre-signed URL is a BEARER credential: anyone holding it can read the object
+// with no AWS identity until it expires.
+//
+// This lifetime limits when a request may be STARTED, not how long the response may take.
+// What fails after expiry is a NEW request -- including a browser's retry after
+// a dropped connection.
+//
+// Floor: validity is computed from the client clock plus awsState's
+// systemClockOffset, and correctClockSkew() runs once per sign-in and is
+// non-fatal on failure (offset stays 0).
+//
+// Also note these are ceilings, not guarantees: a URL signed with temporary STS
+// credentials is invalidated with those credentials expiration.
+export const PRESIGN_TTL = Object.freeze({
+    // Click-to-open in the object table: window.open fires right after the
+    // await.
+    open: 15,
+    // Streamed download: presigned immediately before its own fetch().
+    stream: 60,
+    // Native anchor download: clicked in the same tick, but the browser owns the
+    // transfer -- a queued start, or a pause, etc.. leads to expiration
+    attachment: 60,
+});
+
+//
+// Used to distinguish between real permission denied and expired credentials
+const EXPIRED_SIGNATURE = /Request has expired|ExpiredToken|token has expired/i;
+
 // Build a pre-signed GET URL.. Pass `attachmentFilename` to have S3 return a Content-Disposition: attachment
 // header, which forces the browser to download the object rather than
 // opening it
 // Necessary for the cross-origin native-download path, where
 // the `download` attribute is ignored.
-export async function getSignedDownloadUrl(Bucket, Key, expiresIn = 15, { attachmentFilename } = {}) {
+export async function getSignedDownloadUrl(Bucket, Key, expiresIn = PRESIGN_TTL.open, { attachmentFilename } = {}) {
     const s3 = awsState.s3();
     const params = { Bucket, Key };
     if (attachmentFilename) {
@@ -181,6 +211,32 @@ export async function getBucketPolicy(Bucket) {
 export async function getBucketCors(Bucket) {
     const s3 = awsState.s3();
     return s3.send(new S3.GetBucketCorsCommand({ Bucket }));
+}
+
+// Gets the status of the versioning on the bucket
+//
+// Returns { status, mfaDelete }:
+//   status    'Enabled' | 'Suspended' | 'Disabled' | 'Unknown'
+//             GetBucketVersioning omits Status entirely on a bucket where
+//             versioning was never turned on -> 'Disabled'.
+//   mfaDelete true | false | null (null when the status is Unknown)
+//
+// s3:GetBucketVersioning is frequently not allowed for the user, and a denied permission
+// must not block a delete the user is allowed to perform.
+// Thi s is why 'Unknown' is deliberately distinct from 'Disabled' so that we don't report
+// explicitely disabled status, where actually it could not be determined
+export async function getBucketVersioning(Bucket) {
+    try {
+        const data = await s3CallWithRetry(S3.GetBucketVersioningCommand, { Bucket });
+        const status = (data && data.Status) || 'Disabled';
+        return {
+            status: (status === 'Enabled' || status === 'Suspended') ? status : 'Disabled',
+            mfaDelete: !!(data && data.MFADelete === 'Enabled'),
+        };
+    } catch (rawErr) {
+        normalizeAwsError(rawErr);
+        return { status: 'Unknown', mfaDelete: null };
+    }
 }
 
 // MFA: list devices then exchange for STS session credentials.
@@ -353,6 +409,19 @@ async function s3CallWithRetry(CommandCtor, params, maxRetries = 5) {
     return undefined;
 }
 
+// Cancellation shared by the delete and its preflight.
+// NOTE: DeleteObjects batch that is already in progress cannot be recalled,
+// meaning "no FURTHER objects are deleted", not "nothing was deleted".
+function abortError(message) {
+    const err = new Error(message);
+    err.name = 'AbortError';
+    return err;
+}
+
+function throwIfAborted(signal, message) {
+    if (signal && signal.aborted) throw abortError(message);
+}
+
 async function deleteBatch(Bucket, keys) {
     const result = await s3CallWithRetry(S3.DeleteObjectsCommand, {
         Bucket,
@@ -365,10 +434,12 @@ async function deleteBatch(Bucket, keys) {
 // Stream a folder prefix: list one page (<=1000) and delete it before listing
 // the next, so we never hold more than a page of keys in memory.
 // Helps the performance
-async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal) {
+async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal, signal) {
     let ContinuationToken;
     let deleted = 0;
     do {
+        // stops the recursion
+        throwIfAborted(signal, 'Delete stopped');
 
         const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
             Bucket, Prefix, MaxKeys: DELETE_BATCH_SIZE, ContinuationToken,
@@ -387,26 +458,30 @@ async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal) {
 // `delimiter` ('/' or '') decides whether folder entries are expanded.
 // `onProgress(total)` reports cumulative deleted count.
 // Returns the total number of keys deleted.
-export async function deleteObjects({ Bucket, objects, delimiter, onProgress }) {
+export async function deleteObjects({
+    Bucket, objects, delimiter, onProgress, signal,
+}) {
     let total = 0;
     const pending = [];
     const seen = new Set();
 
     async function flush() {
         if (pending.length === 0) return;
+        throwIfAborted(signal, 'Delete stopped');
         const batch = pending.splice(0, pending.length);
         total += await deleteBatch(Bucket, batch);
         if (onProgress) onProgress(total);
     }
 
     for (const obj of objects) {
+        throwIfAborted(signal, 'Delete stopped');
         const key = obj.key;
         if (isfolder(key) && delimiter) {
             // Flush buffered individual keys first to keep progress coherent.
 
             await flush();
 
-            total += await listAndDeletePrefix(Bucket, key, onProgress, total);
+            total += await listAndDeletePrefix(Bucket, key, onProgress, total, signal);
         } else if (!seen.has(key)) {
             seen.add(key);
             pending.push(key);
@@ -418,6 +493,115 @@ export async function deleteObjects({ Bucket, objects, delimiter, onProgress }) 
     }
     await flush();
     return total;
+}
+
+// ---------------------------------------------------------------------------
+// Delete preflight
+// ---------------------------------------------------------------------------
+//
+// The Trash modal can only show the rows the user selected, but one selected
+// folder can expand to many objects
+// previewDelete() goes through the same prefixes the actual delete would go through
+// and reports the true object count and total size, so the UI can disclose the blast radius
+// to the user before the user confirms.
+//
+// Only counters are accumulated, never keys. Because this could lead to browser memory exhaustion
+//
+// The count is a snapshot: objects written under a prefix after the preflight
+// are still deleted.
+
+// Counting stops here. The full LIST pass over hundred thousands of keys costs
+// time and requests. `capped: true` means "this is a lower bound".
+export const DELETE_PREVIEW_CAP = 10000;
+
+// Overlapping selections -- a folder plus something already inside it -- would
+// be counted twice, so keep only the outermost prefixes and drop any row it is already covered
+export function dedupeDeleteSelection(objects, delimiter) {
+    const rows = (objects || []).filter((o) => o && typeof o.key === 'string' && o.key !== '');
+    const prefixes = delimiter ? rows.filter((o) => isfolder(o.key)).map((o) => o.key) : [];
+    const seen = new Set();
+    const out = [];
+    for (const row of rows) {
+        const covered = prefixes.some((p) => row.key !== p && row.key.startsWith(p));
+        if (!covered && !seen.has(row.key)) {
+            seen.add(row.key);
+            out.push(row);
+        }
+    }
+    return out;
+}
+
+// Count what a delete of would really remove.
+//   objects   -- [{ key, isFolder, size }] as handed to deleteObjects
+//   delimiter -- '/' or ''; mirrors deleteObjects' own expansion condition, so
+//                in flat mode a folder key counts as the single object it is
+//   onProgress({ count, bytes, capped }) -- called per listed page
+//   signal    -- AbortSignal; rejects with an AbortError between pages
+// Returns { rows, count, bytes, capped, rowCount } where each row is
+// { key, isFolder, expanded, count, bytes, counted }; `counted: false` marks a
+// prefix left untraversed because the cap was already reached.
+export async function previewDelete({
+    Bucket, objects, delimiter, onProgress, signal, cap = DELETE_PREVIEW_CAP,
+} = {}) {
+    const selection = dedupeDeleteSelection(objects, delimiter);
+    const rows = [];
+    let count = 0;
+    let bytes = 0;
+    let capped = false;
+
+    const report = () => {
+        if (onProgress) onProgress({ count, bytes, capped });
+    };
+    const checkAborted = () => throwIfAborted(signal, 'Delete preview cancelled');
+
+    for (const obj of selection) {
+        checkAborted();
+        const expanded = isfolder(obj.key) && !!delimiter;
+        const row = {
+            key: obj.key,
+            isFolder: !!obj.isFolder,
+            expanded,
+            count: 0,
+            bytes: 0,
+            counted: true,
+        };
+        rows.push(row);
+
+        if (!expanded) {
+            // One key, no listing needed
+            row.count = 1;
+            row.bytes = obj.size || 0;
+            count += 1;
+            bytes += row.bytes;
+            report();
+        } else if (capped) {
+            row.counted = false;
+        } else {
+            let ContinuationToken;
+            do {
+                checkAborted();
+
+                const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
+                    Bucket, Prefix: obj.key, MaxKeys: DELETE_BATCH_SIZE, ContinuationToken,
+                });
+                const contents = data.Contents || [];
+                let pageBytes = 0;
+                for (const o of contents) pageBytes += o.Size || 0;
+                row.count += contents.length;
+                row.bytes += pageBytes;
+                count += contents.length;
+                bytes += pageBytes;
+                ContinuationToken = data.IsTruncated ? data.NextContinuationToken : undefined;
+                if (count >= cap) capped = true;
+                report();
+                if (capped) break;
+            } while (ContinuationToken);
+        }
+    }
+
+    return {
+        rows, count, bytes, capped, rowCount: selection.length,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -489,12 +673,28 @@ export function key2filename(key) {
 // pipeTo honors backpressure, so nothing will be buffered in memory.
 // Giving potentially ability to have "unlimited" object size.
 // `signal` (AbortSignal) cancels the transfer.
-export async function streamObjectToWritable({ Bucket, Key, size, writable, onProgress, signal, expiresIn = 3600 }) {
+export async function streamObjectToWritable({
+    Bucket, Key, size, writable, onProgress, signal, expiresIn = PRESIGN_TTL.stream,
+}) {
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn);
     const resp = await fetch(url, { signal });
     if (!resp.ok) {
-        const err = new Error(`Download failed (HTTP ${resp.status})`);
+        // A 403 here is ambiguous: a real permission denial or expiration?
+        // S3 says which in the response body, so read it and label the expired case.
+        let detail = '';
+        if (typeof resp.text === 'function') {
+            try {
+                detail = (await resp.text()).slice(0, 500);
+            } catch {
+                detail = ''; // body already consumed or unreadable; fall back to the status
+            }
+        }
+        const expired = resp.status === 403 && EXPIRED_SIGNATURE.test(detail);
+        const err = new Error(expired
+            ? 'Download link expired before the transfer started'
+            : `Download failed (HTTP ${resp.status})`);
         err.statusCode = resp.status;
+        if (expired) err.code = 'ExpiredPresign';
         throw err;
     }
     const total = (typeof size === 'number' && size) || Number(resp.headers.get('content-length')) || 0;
@@ -522,7 +722,9 @@ export async function streamObjectToWritable({ Bucket, Key, size, writable, onPr
 // forced attachment disposition.
 // We are using this where File System Access API isn't provided/supported.
 // The browser handles the transfer (and its progress) - normal behavior.
-export async function nativeDownloadObject(Bucket, Key, expiresIn = 3600) {
+// Note: once the link is clicked the browser owns the transfer, so an expired
+// link here shows as a browser download error the app never sees
+export async function nativeDownloadObject(Bucket, Key, expiresIn = PRESIGN_TTL.attachment) {
     const filename = key2filename(Key);
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn, { attachmentFilename: filename });
     const a = document.createElement('a');

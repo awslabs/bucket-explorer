@@ -18,6 +18,7 @@ const expected = {
         'GetObjectCommand',
         'GetBucketPolicyCommand',
         'GetBucketCorsCommand',
+        'GetBucketVersioningCommand',
         'DeleteObjectsCommand',
     ],
     IAM: ['IAMClient', 'ListMFADevicesCommand'],

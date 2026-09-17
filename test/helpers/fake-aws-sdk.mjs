@@ -198,6 +198,7 @@ export function createFakeAwsSdk() {
             GetObjectCommand: makeCommand('GetObjectCommand'),
             GetBucketPolicyCommand: makeCommand('GetBucketPolicyCommand'),
             GetBucketCorsCommand: makeCommand('GetBucketCorsCommand'),
+            GetBucketVersioningCommand: makeCommand('GetBucketVersioningCommand'),
             DeleteObjectsCommand: makeCommand('DeleteObjectsCommand'),
         },
         IAM: {
