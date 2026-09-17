@@ -127,8 +127,28 @@ test('presigned click-to-open URLs default to a 15s expiry and no content dispos
         assert.equal(fake.presignCalls.length, 1);
         const call = fake.presignCalls[0];
         assert.equal(call.command, 'GetObjectCommand');
+        assert.equal(call.options.expiresIn, svc.PRESIGN_TTL.open);
         assert.equal(call.options.expiresIn, 15);
         assert.deepEqual(call.input, { Bucket: 'my-bucket', Key: 'docs/report.pdf' });
+    } finally {
+        env.uninstall();
+    }
+});
+
+// A pre-signed URL is a bearer credential: it reads the object with no AWS
+// identity until it expires, and it persists in browser history and download
+// manager records. These numbers ARE the control, so pin them -- a silent bump
+// back toward an hour is the regression to catch.
+test('presign lifetimes stay at the per-path minimums', async () => {
+    const { env, svc } = await setup();
+    try {
+        assert.deepEqual({ ...svc.PRESIGN_TTL }, { open: 15, stream: 60, attachment: 60 });
+        for (const ttl of Object.values(svc.PRESIGN_TTL)) {
+            assert.ok(ttl <= 60, 'no path may exceed 60s');
+            assert.ok(ttl >= 15, 'below ~15s, clock skew alone expires the URL');
+        }
+        // Frozen so a caller cannot widen the window at runtime.
+        assert.throws(() => { svc.PRESIGN_TTL.stream = 3600; }, TypeError);
     } finally {
         env.uninstall();
     }
@@ -148,13 +168,14 @@ test('attachment downloads force a content disposition and strip quotes from the
     }
 });
 
-test('nativeDownloadObject clicks a temporary noopener anchor with a 1h attachment URL', async () => {
+test('nativeDownloadObject clicks a temporary noopener anchor with a short attachment URL', async () => {
     const { fake, env, svc } = await setup();
     try {
         await svc.nativeDownloadObject('my-bucket', 'folder/sub/file.txt');
 
         const call = fake.presignCalls[0];
-        assert.equal(call.options.expiresIn, 3600);
+        assert.equal(call.options.expiresIn, svc.PRESIGN_TTL.attachment);
+        assert.equal(call.options.expiresIn, 60, 'was 3600 -- the browser owns this transfer, so it cannot go lower');
         assert.equal(call.input.ResponseContentDisposition, 'attachment; filename="folder_sub_file.txt"');
 
         const anchor = env.document.__created.at(-1);
@@ -749,9 +770,11 @@ test('streamObjectToWritable pipes real bytes with cumulative progress', async (
 
         assert.deepEqual(written, [1, 2, 3, 4, 5], 'the exact bytes reach the writable');
         assert.deepEqual(progress, [[3, 5], [5, 5]]);
-        // The presign uses the long download expiry, and the abort signal is
+        // The presign uses the short stream expiry (S3 authenticates at request
+        // time, so a long transfer is unaffected by it), and the abort signal is
         // handed to fetch (cancel support for large transfers).
-        assert.equal(fake.presignCalls[0].options.expiresIn, 3600);
+        assert.equal(fake.presignCalls[0].options.expiresIn, svc.PRESIGN_TTL.stream);
+        assert.equal(fake.presignCalls[0].options.expiresIn, 60);
         assert.equal(env.fetchCalls.at(-1).init.signal, controller.signal);
     } finally {
         env.uninstall();
@@ -801,6 +824,56 @@ test('streamObjectToWritable surfaces HTTP failures with the status code', async
                 Bucket: 'b', Key: 'k', size: 1, writable: new WritableStream({ write() {} }),
             }),
             (err) => /Download failed \(HTTP 403\)/.test(err.message) && err.statusCode === 403,
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+// With short-lived URLs an expired signature becomes a plausible failure, and it
+// arrives as the same 403 as a real permission denial. Telling them apart keeps
+// the UI from sending the user to fix IAM when the real cause is a late start or
+// a skewed clock.
+test('streamObjectToWritable distinguishes an expired signature from a real denial', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        env.route('https://presigned.invalid/object', {
+            ok: false,
+            status: 403,
+            text: async () => '<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>',
+        });
+
+        await assert.rejects(
+            () => svc.streamObjectToWritable({
+                Bucket: 'b', Key: 'k', size: 1, writable: new WritableStream({ write() {} }),
+            }),
+            (err) => err.code === 'ExpiredPresign'
+                && err.statusCode === 403
+                && /expired before the transfer started/.test(err.message)
+                // The S3 body must not be pasted into the message shown to users.
+                && !/<Error>/.test(err.message),
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('a genuine 403 is not mislabelled as an expired link', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.presignUrl = () => 'https://presigned.invalid/object';
+        env.route('https://presigned.invalid/object', {
+            ok: false,
+            status: 403,
+            text: async () => '<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>',
+        });
+
+        await assert.rejects(
+            () => svc.streamObjectToWritable({
+                Bucket: 'b', Key: 'k', size: 1, writable: new WritableStream({ write() {} }),
+            }),
+            (err) => err.code !== 'ExpiredPresign' && err.statusCode === 403,
         );
     } finally {
         env.uninstall();

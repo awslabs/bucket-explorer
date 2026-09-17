@@ -158,12 +158,42 @@ export async function correctClockSkew(Bucket) {
     }
 }
 
+// Pre-signed GET lifetimes, one per path
+//
+// A pre-signed URL is a BEARER credential: anyone holding it can read the object
+// with no AWS identity until it expires.
+//
+// This lifetime limits when a request may be STARTED, not how long the response may take.
+// What fails after expiry is a NEW request -- including a browser's retry after
+// a dropped connection.
+//
+// Floor: validity is computed from the client clock plus awsState's
+// systemClockOffset, and correctClockSkew() runs once per sign-in and is
+// non-fatal on failure (offset stays 0).
+//
+// Also note these are ceilings, not guarantees: a URL signed with temporary STS
+// credentials is invalidated with those credentials expiration.
+export const PRESIGN_TTL = Object.freeze({
+    // Click-to-open in the object table: window.open fires right after the
+    // await.
+    open: 15,
+    // Streamed download: presigned immediately before its own fetch().
+    stream: 60,
+    // Native anchor download: clicked in the same tick, but the browser owns the
+    // transfer -- a queued start, or a pause, etc.. leads to expiration
+    attachment: 60,
+});
+
+//
+// Used to distinguish between real permission denied and expired credentials
+const EXPIRED_SIGNATURE = /Request has expired|ExpiredToken|token has expired/i;
+
 // Build a pre-signed GET URL.. Pass `attachmentFilename` to have S3 return a Content-Disposition: attachment
 // header, which forces the browser to download the object rather than
 // opening it
 // Necessary for the cross-origin native-download path, where
 // the `download` attribute is ignored.
-export async function getSignedDownloadUrl(Bucket, Key, expiresIn = 15, { attachmentFilename } = {}) {
+export async function getSignedDownloadUrl(Bucket, Key, expiresIn = PRESIGN_TTL.open, { attachmentFilename } = {}) {
     const s3 = awsState.s3();
     const params = { Bucket, Key };
     if (attachmentFilename) {
@@ -643,12 +673,28 @@ export function key2filename(key) {
 // pipeTo honors backpressure, so nothing will be buffered in memory.
 // Giving potentially ability to have "unlimited" object size.
 // `signal` (AbortSignal) cancels the transfer.
-export async function streamObjectToWritable({ Bucket, Key, size, writable, onProgress, signal, expiresIn = 3600 }) {
+export async function streamObjectToWritable({
+    Bucket, Key, size, writable, onProgress, signal, expiresIn = PRESIGN_TTL.stream,
+}) {
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn);
     const resp = await fetch(url, { signal });
     if (!resp.ok) {
-        const err = new Error(`Download failed (HTTP ${resp.status})`);
+        // A 403 here is ambiguous: a real permission denial or expiration?
+        // S3 says which in the response body, so read it and label the expired case.
+        let detail = '';
+        if (typeof resp.text === 'function') {
+            try {
+                detail = (await resp.text()).slice(0, 500);
+            } catch {
+                detail = ''; // body already consumed or unreadable; fall back to the status
+            }
+        }
+        const expired = resp.status === 403 && EXPIRED_SIGNATURE.test(detail);
+        const err = new Error(expired
+            ? 'Download link expired before the transfer started'
+            : `Download failed (HTTP ${resp.status})`);
         err.statusCode = resp.status;
+        if (expired) err.code = 'ExpiredPresign';
         throw err;
     }
     const total = (typeof size === 'number' && size) || Number(resp.headers.get('content-length')) || 0;
@@ -676,7 +722,9 @@ export async function streamObjectToWritable({ Bucket, Key, size, writable, onPr
 // forced attachment disposition.
 // We are using this where File System Access API isn't provided/supported.
 // The browser handles the transfer (and its progress) - normal behavior.
-export async function nativeDownloadObject(Bucket, Key, expiresIn = 3600) {
+// Note: once the link is clicked the browser owns the transfer, so an expired
+// link here shows as a browser download error the app never sees
+export async function nativeDownloadObject(Bucket, Key, expiresIn = PRESIGN_TTL.attachment) {
     const filename = key2filename(Key);
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn, { attachmentFilename: filename });
     const a = document.createElement('a');
