@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Guards the "no third-party runtime origin" property that vendoring exists to
 // provide: the explorer must load every asset from its own origin, so it works
 // with no external network access and needs no third-party origin allowed by a

@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Self-checking tests for scripts/generate-third-party-licenses.mjs.
 //
 // The project has no test framework by convention, so this mirrors

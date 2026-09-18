@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Minimal browser environment for running the app's ES modules under Node.
 //
 // The app modules read globals at MODULE SCOPE, so the environment has to be

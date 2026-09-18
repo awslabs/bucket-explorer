@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Phase 4: the store's OIDC flows (app/store.js).
 //
 // Complements Phase 1 (which pinned what is/is not persisted) and Phase 2

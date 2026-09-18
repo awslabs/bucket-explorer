@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Fake AWS SDK shaped like the bundled `window.AwsSdk` global.
 //
 // app/s3-service.js destructures every AWS namespace it uses from

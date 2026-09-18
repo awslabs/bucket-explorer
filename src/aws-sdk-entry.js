@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Entry point for the bundled browser build. Re-exports only the named symbols
 // the explorer uses, grouped into a single global namespace by service. Keeps
 // the bundle small and gives explorer.js a clear, vendor-managed surface to

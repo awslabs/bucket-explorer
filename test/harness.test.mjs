@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Phase 0 self-test: proves the harness can load the real app modules under
 // Node and make them work with the "fake AWS SDK". If this fails, every
 // later phase is ambiguous - so we better get this phase right

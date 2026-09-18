@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Phase 2: security behavior of the OIDC popup client (oidc-client.js).
 //
 // oidc-client.js is a CLASSIC script, not an ES module: an IIFE that

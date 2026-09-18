@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Bundles the AWS SDK v3 surface used by the explorer into a single browser
 // script that exposes a global `AwsSdk` namespace, refreshes the vendored
 // browser libraries (Vue, Bootstrap, Font Awesome) in `vendor/` from

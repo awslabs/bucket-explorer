@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Phase 5: the pure helpers -- app/date-utils.js, app/file-utils.js and the
 // path/size helpers in app/s3-service.js.
 //

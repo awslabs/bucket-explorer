@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Single source of truth for the third-party browser libraries that are
 // vendored (self-hosted) into `vendor/` and shipped in `dist/vendor/`.
 //

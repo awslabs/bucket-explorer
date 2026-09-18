@@ -1,3 +1,6 @@
+// Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
 // Generates the "vendored browser libraries" portion of THIRD-PARTY-LICENSES so
 // the notices always match what the build actually ships.
 //
