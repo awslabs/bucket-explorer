@@ -22,6 +22,7 @@ It is a modernized fork/rewrite of the read-only upstream project
 - **Download** selected objects/folders:
   - Chromium browsers stream straight to a folder you choose (File System Access API), preserving structure and handling very large files.
   - Other browsers (Firefox/Safari) download per-object via pre-signed URLs.
+- **Open** a single object by clicking its row. Images, PDFs and text files (logs, JSON, CSV, config, source code) open in a new tab; `.html`, `.svg` and `.xml` open as **source** (view-source), they are not rendering; anything else downloads.
 - **Delete** objects and folders (expanded and deleted page by page with
   retry). Before anything is deleted the dialog **counts the objects the
   selection really covers** and shows the total size, warns when the bucket is

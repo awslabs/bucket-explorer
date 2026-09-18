@@ -188,17 +188,73 @@ export const PRESIGN_TTL = Object.freeze({
 // Used to distinguish between real permission denied and expired credentials
 const EXPIRED_SIGNATURE = /Request has expired|ExpiredToken|token has expired/i;
 
-// Build a pre-signed GET URL.. Pass `attachmentFilename` to have S3 return a Content-Disposition: attachment
-// header, which forces the browser to download the object rather than
-// opening it
-// Necessary for the cross-origin native-download path, where
-// the `download` attribute is ignored.
+// Build a pre-signed GET URL. Pass `attachmentFilename` to have S3 return a
+// Content-Disposition: attachment header, which forces the browser to download
+// the object rather than opening it. Necessary for the cross-origin
+// native-download path, where the `download` attribute is ignored.
 export async function getSignedDownloadUrl(Bucket, Key, expiresIn = PRESIGN_TTL.open, { attachmentFilename } = {}) {
-    const s3 = awsState.s3();
     const params = { Bucket, Key };
     if (attachmentFilename) {
-        params.ResponseContentDisposition = `attachment; filename="${attachmentFilename.replace(/"/g, '')}"`;
+        params.ResponseContentDisposition = `attachment; filename="${quoteFilename(attachmentFilename)}"`;
     }
+    return presignGet(params, expiresIn);
+}
+
+// Click-to-open (object table). The browser renders this response in a new
+// tab, so the Content-Type decides whether the content is displayed or
+// executed.
+//
+// Only types with "no script surface" are shown inline; everything else
+// triggers a download.
+// "Markup formats" are mapped to text/plain so they render as source,
+// inside "view-source" which acts like isolated sandbox
+const TEXT = 'text/plain; charset=utf-8';
+export const INLINE_TYPES = Object.freeze({
+
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+    webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp',
+    pdf: 'application/pdf',
+    // Text, including markup shown as source.
+    // Browsers should not convert text/plain to HTML and the charset
+    // is pinned as well.
+    txt: TEXT, log: TEXT, csv: TEXT, tsv: TEXT, json: TEXT, md: TEXT,
+    yaml: TEXT, yml: TEXT, toml: TEXT, ini: TEXT, conf: TEXT, cfg: TEXT,
+    sh: TEXT, py: TEXT, js: TEXT, mjs: TEXT, css: TEXT, sql: TEXT,
+    html: TEXT, htm: TEXT, xhtml: TEXT, svg: TEXT, xml: TEXT, pem: TEXT, crt: TEXT,
+    // Everythig else - bam!!! -> download
+});
+
+// Content type to serve or null when it must be downloaded (unknown or missing extension).
+// Case-insensitive; and MOST IMPORTANT only the LAST extension counts
+// If extensions are chained `some-file.jpg.html.png`, the file is served as image/png
+export function inlineContentType(Key) {
+    const name = key2filename(Key);
+    const dot = name.lastIndexOf('.');
+    if (dot < 0) return null;
+    return INLINE_TYPES[name.slice(dot + 1).toLowerCase()] || null;
+}
+
+export async function getSignedOpenUrl(Bucket, Key, expiresIn = PRESIGN_TTL.open) {
+    const filename = quoteFilename(key2filename(Key));
+    const type = inlineContentType(Key);
+    const params = { Bucket, Key };
+    if (type) {
+        params.ResponseContentType = type;
+        params.ResponseContentDisposition = `inline; filename="${filename}"`;
+    } else {
+        params.ResponseContentDisposition = `attachment; filename="${filename}"`;
+    }
+    return presignGet(params, expiresIn);
+}
+
+// The filename= parameter is quoted; a double quote inside it could otherwise
+// break out of the parameter.
+function quoteFilename(name) {
+    return name.replace(/"/g, '');
+}
+
+function presignGet(params, expiresIn) {
+    const s3 = awsState.s3();
     return S3Presigner.getSignedUrl(s3, new S3.GetObjectCommand(params), { expiresIn });
 }
 

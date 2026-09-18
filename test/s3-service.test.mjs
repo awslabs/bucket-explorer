@@ -6,8 +6,10 @@
 // What is tested here:
 //   - client construction: WHEN_REQUIRED checksum config (the multipart
 //     upload fix), region/credentials wiring, clock-skew correction;
-//   - presign parameters: short click-to-open expiry, attachment
-//     disposition with filename quote-stripping, the native-download anchor;
+//   - presign parameters: short per-path expiries, attachment disposition
+//     with filename quote-stripping, the native-download anchor, and the
+//     click-to-open path's pinned Content-Type (allow-list + download
+//     fallback, so the uploader's stored type never reaches the browser);
 //   - retry/backoff: which errors retry, how many attempts, what surfaces;
 //   - delete batching: the 1000-key S3 limit, dedup, folder expansion in
 //     folder view vs flat view, per-key error accounting;
@@ -122,7 +124,10 @@ test('correctClockSkew is non-fatal when HeadBucket fails', async () => {
 // Presigned URLs + native download
 // ---------------------------------------------------------------------------
 
-test('presigned click-to-open URLs default to a 15s expiry and no content disposition', async () => {
+// The bare presign is what the streaming path uses (it fetch()es the bytes
+// itself, so no response overrides are needed). The object table does NOT use
+// it any more -- see the getSignedOpenUrl tests below.
+test('getSignedDownloadUrl without options presigns a bare GET at the 15s default', async () => {
     const { fake, env, svc } = await setup();
     try {
         const url = await svc.getSignedDownloadUrl('my-bucket', 'docs/report.pdf');
@@ -133,6 +138,116 @@ test('presigned click-to-open URLs default to a 15s expiry and no content dispos
         assert.equal(call.options.expiresIn, svc.PRESIGN_TTL.open);
         assert.equal(call.options.expiresIn, 15);
         assert.deepEqual(call.input, { Bucket: 'my-bucket', Key: 'docs/report.pdf' });
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Click-to-open: the response Content-Type is pinned by the app, not the uploader
+// ---------------------------------------------------------------------------
+
+test('getSignedOpenUrl serves allow-listed types inline with a pinned Content-Type', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const url = await svc.getSignedOpenUrl('my-bucket', 'photos/2026/cat.png');
+        assert.ok(url.startsWith('https://presigned.invalid/'));
+        const call = fake.presignCalls[0];
+        assert.equal(call.command, 'GetObjectCommand');
+        assert.equal(call.options.expiresIn, svc.PRESIGN_TTL.open);
+        assert.deepEqual(call.input, {
+            Bucket: 'my-bucket',
+            Key: 'photos/2026/cat.png',
+            ResponseContentType: 'image/png',
+            ResponseContentDisposition: 'inline; filename="photos_2026_cat.png"',
+        });
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('getSignedOpenUrl picks the type from the LAST extension, case-insensitively', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        // Stored as text/html by an attacker; served as image/png => a broken
+        // image, not a document. The double extension buys nothing.
+        await svc.getSignedOpenUrl('my-bucket', 'evil.html.PNG');
+        assert.equal(fake.presignCalls[0].input.ResponseContentType, 'image/png');
+        await svc.getSignedOpenUrl('my-bucket', 'docs/Report.Pdf');
+        assert.equal(fake.presignCalls[1].input.ResponseContentType, 'application/pdf');
+        await svc.getSignedOpenUrl('my-bucket', 'app.LOG');
+        assert.equal(fake.presignCalls[2].input.ResponseContentType, 'text/plain; charset=utf-8');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('getSignedOpenUrl shows markup as source: html/svg/xml are pinned to text/plain', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        for (const key of ['index.html', 'page.htm', 'doc.xhtml', 'logo.svg', 'feed.xml']) {
+            await svc.getSignedOpenUrl('my-bucket', key);
+            const input = fake.presignCalls.at(-1).input;
+            assert.equal(input.ResponseContentType, 'text/plain; charset=utf-8', key);
+            assert.equal(input.ResponseContentDisposition, `inline; filename="${key}"`, key);
+        }
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('getSignedOpenUrl forces a download for anything not on the allow-list', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        for (const [key, filename] of [
+            ['archive.zip', 'archive.zip'],
+            ['bin/tool.exe', 'bin_tool.exe'],
+            ['README', 'README'], // no extension
+            ['data/.hidden', 'data_.hidden'], // dotfile: "hidden" is not a type
+            ['clip.mp4', 'clip.mp4'], // media: deliberately not inline (Range requests outlive the TTL)
+            ['track.mp3', 'track.mp3'],
+        ]) {
+            await svc.getSignedOpenUrl('my-bucket', key);
+            const input = fake.presignCalls.at(-1).input;
+            assert.equal(input.ResponseContentType, undefined, key);
+            assert.equal(input.ResponseContentDisposition, `attachment; filename="${filename}"`, key);
+        }
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('getSignedOpenUrl strips double quotes from the filename on both branches', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        await svc.getSignedOpenUrl('my-bucket', 'evil".png');
+        assert.equal(fake.presignCalls[0].input.ResponseContentDisposition, 'inline; filename="evil.png"');
+        await svc.getSignedOpenUrl('my-bucket', 'evil".zip');
+        assert.equal(fake.presignCalls[1].input.ResponseContentDisposition, 'attachment; filename="evil.zip"');
+    } finally {
+        env.uninstall();
+    }
+});
+
+// The allow-list IS the control. Someone adding `svg: 'image/svg+xml'` for a
+// nicer preview, or widening a text type to text/html, is mapped to predefined content-types
+test('INLINE_TYPES only holds raster images, PDF and text/plain, and is frozen', async () => {
+    const { env, svc } = await setup();
+    try {
+        const forbidden = /html|xml|svg|javascript|ecmascript|x509|octet-stream|audio|video/i;
+        const allowed = /^(image\/(png|jpeg|gif|webp|avif|bmp)|application\/pdf|text\/plain; charset=utf-8)$/;
+        assert.ok(Object.keys(svc.INLINE_TYPES).length > 0);
+        for (const [ext, type] of Object.entries(svc.INLINE_TYPES)) {
+            assert.doesNotMatch(type, forbidden, `${ext} -> ${type}`);
+            assert.match(type, allowed, `${ext} -> ${type}`);
+            assert.equal(ext, ext.toLowerCase(), `${ext}: keys are lower-case (lookup lower-cases the extension)`);
+        }
+        assert.throws(() => { svc.INLINE_TYPES.svg = 'image/svg+xml'; }, TypeError);
+        assert.throws(() => { svc.INLINE_TYPES.exe = 'text/html'; }, TypeError);
+
+        assert.equal(svc.inlineContentType('logo.svg'), 'text/plain; charset=utf-8');
+        assert.equal(svc.inlineContentType('a/b/c.JPG'), 'image/jpeg');
+        assert.equal(svc.inlineContentType('noext'), null);
     } finally {
         env.uninstall();
     }
