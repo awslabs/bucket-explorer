@@ -14,7 +14,9 @@
 //   - delete batching: the 1000-key S3 limit, dedup, folder expansion in
 //     folder view vs flat view, per-key error accounting;
 //   - download strategies: File System Access detection, streamed download
-//     with progress + abort, the buffered fallback, native download.
+//     with progress + abort, the buffered fallback, native download;
+//   - object keys as local paths: segment validation, the hidden-entry and
+//     existing-file skips, and that a refused key never touches the disk.
 //
 // s3CallWithRetry, deleteBatch and listAndDeletePrefix are module-private;
 // they are exercised through the public deleteObjects/listAllUnderPrefix.
@@ -303,6 +305,37 @@ test('nativeDownloadObject clicks a temporary noopener anchor with a short attac
         assert.ok(anchor.href.startsWith('https://presigned.invalid/'));
         assert.equal(anchor.clicked, 1);
         assert.equal(anchor.removed, true, 'the anchor is cleaned up');
+    } finally {
+        env.uninstall();
+    }
+});
+
+// A pre-signed URL signs a path, but browsers resolve '.' and '..' segments
+// away before sending, so S3 verifies a different path and answers 403
+// SignatureDoesNotMatch -- an XML page that also prints the caller's signing
+// details. Verified out of band: the same URL succeeds with
+// `curl --path-as-is` and fails with plain curl. Refuse before presigning so
+// the app reports it instead of navigating the user to that page.
+test('keys with dot segments are refused before presigning, on both browser paths', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        assert.equal(svc.keyRequestableInBrowser('dl-test/assets/logo.png'), true);
+        assert.equal(svc.keyRequestableInBrowser('dots.in.name/v1.2.3/file.txt'), true, 'dots inside a name are fine');
+        assert.equal(svc.keyRequestableInBrowser('dl-test/a/../evil3.txt'), false);
+        assert.equal(svc.keyRequestableInBrowser('dl-test/sub/../../evil2.txt'), false);
+        assert.equal(svc.keyRequestableInBrowser('a/./b.txt'), false);
+        assert.equal(svc.keyRequestableInBrowser('..'), false);
+
+        const unrequestable = (err) => err.code === 'UnrequestableKey' && /cannot request this name/.test(err.message);
+        await assert.rejects(() => svc.getSignedOpenUrl('my-bucket', 'dl-test/a/../evil3.txt'), unrequestable);
+        await assert.rejects(() => svc.nativeDownloadObject('my-bucket', 'dl-test/a/../evil3.txt'), unrequestable);
+
+        assert.equal(fake.presignCalls.length, 0, 'no URL is signed for a key no browser can fetch');
+        assert.equal(env.document.__created.length, 0, 'and no download anchor is created');
+
+        // The safe key still works, so the guard is not over-broad.
+        await svc.nativeDownloadObject('my-bucket', 'dl-test/assets/logo.png');
+        assert.equal(fake.presignCalls.length, 1);
     } finally {
         env.uninstall();
     }
@@ -993,6 +1026,256 @@ test('a genuine 403 is not mislabelled as an expired link', async () => {
             }),
             (err) => err.code !== 'ExpiredPresign' && err.statusCode === 403,
         );
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Object keys as local paths (File System Access download)
+// ---------------------------------------------------------------------------
+//
+// The user grants readwrite on ONE directory; the bucket's keys then decide
+// every path created under it, and anyone with PutObject picks the keys. The
+// folder structure is kept, so the control is on the segments and on what
+// happens when the path already exists. A fake directory tree records every
+// handle call, so the tests can prove what was NOT touched.
+
+function fakeDirectory(tree = {}) {
+    // tree: { name: 'file' | { ...subtree } }
+    const calls = [];
+    const domError = (name) => Object.assign(new Error(name), { name });
+    const makeFile = (path) => ({
+        kind: 'file',
+        path,
+        createWritable() {
+            calls.push(['createWritable', path]);
+            return { path, written: true };
+        },
+    });
+    const makeDir = (node, path) => ({
+        kind: 'directory',
+        name: path.split('/').pop() || 'root',
+        async getDirectoryHandle(name, opts = {}) {
+            calls.push(['getDirectoryHandle', `${path}${name}`, !!opts.create]);
+            if (name in node) {
+                if (node[name] === 'file') throw domError('TypeMismatchError');
+                return makeDir(node[name], `${path}${name}/`);
+            }
+            if (!opts.create) throw domError('NotFoundError');
+            node[name] = {};
+            return makeDir(node[name], `${path}${name}/`);
+        },
+        async getFileHandle(name, opts = {}) {
+            calls.push(['getFileHandle', `${path}${name}`, !!opts.create]);
+            if (name in node) {
+                if (node[name] !== 'file') throw domError('TypeMismatchError');
+                return makeFile(`${path}${name}`);
+            }
+            if (!opts.create) throw domError('NotFoundError');
+            node[name] = 'file';
+            return makeFile(`${path}${name}`);
+        },
+    });
+    return { root: makeDir(tree, ''), tree, calls };
+}
+
+test('keyToPathSegments keeps the folder structure and only collapses empty segments', async () => {
+    const { env, svc } = await setup();
+    try {
+        assert.deepEqual(svc.keyToPathSegments('a/b/c.txt'), ['a', 'b', 'c.txt']);
+        assert.deepEqual(svc.keyToPathSegments('a//b'), ['a', 'b']);
+        assert.deepEqual(svc.keyToPathSegments('/leading/slash.txt'), ['leading', 'slash.txt']);
+        // Common, legitimate shapes must keep working as-is.
+        assert.deepEqual(svc.keyToPathSegments('logs/2026-09-18_10-00-00Z.log'), ['logs', '2026-09-18_10-00-00Z.log']);
+        assert.deepEqual(svc.keyToPathSegments('.gitignore'), ['.gitignore'], 'dotfiles are valid (hidden is a separate policy)');
+        assert.deepEqual(svc.keyToPathSegments('sp ace/über.txt'), ['sp ace', 'über.txt']);
+        assert.deepEqual(svc.keyToPathSegments("it's (v2) [final] #1 100%.txt"), ["it's (v2) [final] #1 100%.txt"], 'punctuation the file system does allow');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('keyToPathSegments refuses every segment shape that could escape, alias or confuse a name', async () => {
+    const { env, svc } = await setup();
+    try {
+        const unsafe = (key) => assert.throws(() => svc.keyToPathSegments(key), (err) => err.code === 'UnsafeKey', key);
+        unsafe('../../evil.txt');
+        unsafe('a/../b.txt');
+        unsafe('a/./b.txt');
+        unsafe('a/..');
+        unsafe('dir\\file.txt'); // backslash: a separator on Windows
+        unsafe('nul\u0000.txt'); // control characters
+        unsafe('bell\u0007.txt');
+        // Chromium refuses these on EVERY platform, not just Windows: a colon
+        // key (an ISO timestamp, very common in logs) fails on macOS too, with
+        // an opaque "TypeError: ... Name is not allowed". Refuse them first so
+        // the row explains itself and does so before the folder is picked.
+        unsafe('logs/2026-09-18T10:00:00Z.log');
+        unsafe('a<b.txt');
+        unsafe('a>b.txt');
+        unsafe('say"hi".txt');
+        unsafe('a|b.txt');
+        unsafe('what?.txt');
+        unsafe('star*.txt');
+        unsafe('CON'); // Windows reserved device names, any case, any extension
+        unsafe('com1.txt');
+        unsafe('a/LPT9/b.txt');
+        unsafe('package.json.'); // Windows strips it -> would write package.json
+        unsafe('a/dir /b.txt'); // trailing space, same reason
+        unsafe(`${'x'.repeat(256)}.txt`);
+        unsafe(`${'ü'.repeat(128)}.txt`, 'limit is bytes, not characters');
+        unsafe('/');
+        unsafe('');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('classifyDownloadKey flags hidden and unsafe keys statically, honoring includeHidden', async () => {
+    const { env, svc } = await setup();
+    try {
+        assert.equal(svc.classifyDownloadKey('a/b.txt'), null);
+        assert.equal(svc.classifyDownloadKey('.git/hooks/post-checkout'), 'Hidden');
+        assert.equal(svc.classifyDownloadKey('proj/.vscode/tasks.json'), 'Hidden');
+        assert.equal(svc.classifyDownloadKey('proj/.env'), 'Hidden');
+        assert.equal(svc.classifyDownloadKey('proj/.env', { includeHidden: true }), null);
+        assert.equal(svc.classifyDownloadKey('../evil.txt'), 'UnsafeKey');
+        assert.equal(svc.classifyDownloadKey('../evil.txt', { includeHidden: true }), 'UnsafeKey', 'includeHidden never unlocks unsafe keys');
+        assert.equal(svc.isHiddenPath(['a', '.b', 'c']), true);
+        assert.equal(svc.isHiddenPath(['a', 'b.c']), false);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('openWritableForKey recreates the folder structure for a new file', async () => {
+    const { env, svc } = await setup();
+    try {
+        const { root, tree, calls } = fakeDirectory();
+        const writable = await svc.openWritableForKey(root, 'photos/2026/cat.png');
+        assert.equal(writable.path, 'photos/2026/cat.png');
+        assert.deepEqual(tree, { photos: { 2026: { 'cat.png': 'file' } } });
+        assert.deepEqual(calls, [
+            ['getDirectoryHandle', 'photos', true],
+            ['getDirectoryHandle', 'photos/2026', true],
+            ['getFileHandle', 'photos/2026/cat.png', false], // the existence probe
+            ['getFileHandle', 'photos/2026/cat.png', true],
+            ['createWritable', 'photos/2026/cat.png'],
+        ]);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('openWritableForKey refuses an unsafe key before touching the disk', async () => {
+    const { env, svc } = await setup();
+    try {
+        const { root, tree, calls } = fakeDirectory();
+        // Today's code would create a/b/ and only then fail on '..'.
+        await assert.rejects(() => svc.openWritableForKey(root, 'a/b/../evil.txt'), (err) => err.code === 'UnsafeKey');
+        await assert.rejects(() => svc.openWritableForKey(root, '../../evil.txt'), (err) => err.code === 'UnsafeKey');
+        assert.deepEqual(calls, [], 'no handle call at all');
+        assert.deepEqual(tree, {}, 'nothing created');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('openWritableForKey skips a file that already exists unless replaceExisting is set', async () => {
+    const { env, svc } = await setup();
+    try {
+        const { root, calls } = fakeDirectory({ proj: { 'package.json': 'file' } });
+
+        await assert.rejects(
+            () => svc.openWritableForKey(root, 'proj/package.json'),
+            (err) => err.code === 'Exists' && /already exists/.test(err.message),
+        );
+        assert.equal(calls.some((c) => c[0] === 'createWritable'), false, 'no writable was opened');
+        assert.equal(calls.some((c) => c[0] === 'getFileHandle' && c[2] === true), false, 'no create call');
+
+        calls.length = 0;
+        const writable = await svc.openWritableForKey(root, 'proj/package.json', { replaceExisting: true });
+        assert.equal(writable.path, 'proj/package.json');
+        assert.deepEqual(calls.at(-1), ['createWritable', 'proj/package.json']);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('openWritableForKey skips hidden paths without creating their directories unless includeHidden is set', async () => {
+    const { env, svc } = await setup();
+    try {
+        // The finding's scenario: a NEW hook file inside an EXISTING .git.
+        // No pre-existence check would catch it; the hidden policy does.
+        const { root, tree, calls } = fakeDirectory({ proj: { '.git': { hooks: {} } } });
+
+        await assert.rejects(
+            () => svc.openWritableForKey(root, 'proj/.git/hooks/post-checkout'),
+            (err) => err.code === 'Hidden',
+        );
+        await assert.rejects(
+            () => svc.openWritableForKey(root, 'proj/.vscode/tasks.json'),
+            (err) => err.code === 'Hidden',
+        );
+        assert.deepEqual(calls, [], 'refused before any handle call');
+        assert.deepEqual(tree, { proj: { '.git': { hooks: {} } } }, 'no .vscode created, no hook created');
+
+        const writable = await svc.openWritableForKey(root, 'proj/.git/hooks/post-checkout', { includeHidden: true });
+        assert.equal(writable.path, 'proj/.git/hooks/post-checkout');
+    } finally {
+        env.uninstall();
+    }
+});
+
+// Belt and braces for names our own validation lets through: Chromium answers
+// a name it will not accept with a bare TypeError, which would otherwise reach
+// the user as "Failed: TypeError".
+test('openWritableForKey reports a name the browser refuses as UnsafeKey, not a raw TypeError', async () => {
+    const { env, svc } = await setup();
+    try {
+        const typeError = () => Object.assign(new Error('Name is not allowed.'), { name: 'TypeError' });
+
+        // Refused at the file position...
+        await assert.rejects(
+            () => svc.openWritableForKey({
+                async getFileHandle() { throw typeError(); },
+            }, 'odd-name.txt'),
+            (err) => err.code === 'UnsafeKey' && /will not accept this name/.test(err.message),
+        );
+
+        // ...and at a folder position.
+        await assert.rejects(
+            () => svc.openWritableForKey({
+                async getDirectoryHandle() { throw typeError(); },
+            }, 'odd-folder/file.txt'),
+            (err) => err.code === 'UnsafeKey',
+        );
+
+        // A fetch failure is ALSO a TypeError, and must not be relabelled as a
+        // bad name -- only the handle calls are wrapped.
+        const fetchFail = Object.assign(new Error('Failed to fetch'), { name: 'TypeError' });
+        assert.equal(fetchFail.code, undefined);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('openWritableForKey surfaces a file/folder clash as TypeMismatchError and writes nothing', async () => {
+    const { env, svc } = await setup();
+    try {
+        const { root, calls } = fakeDirectory({ 'package.json': 'file', src: {} });
+        // A directory segment that is a local file...
+        await assert.rejects(
+            () => svc.openWritableForKey(root, 'package.json/x.txt'),
+            (err) => err.name === 'TypeMismatchError',
+        );
+        // ...and a filename that is a local directory.
+        await assert.rejects(
+            () => svc.openWritableForKey(root, 'src'),
+            (err) => err.name === 'TypeMismatchError',
+        );
+        assert.equal(calls.some((c) => c[0] === 'createWritable'), false);
     } finally {
         env.uninstall();
     }

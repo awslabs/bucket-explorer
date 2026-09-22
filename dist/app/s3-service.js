@@ -235,6 +235,7 @@ export function inlineContentType(Key) {
 }
 
 export async function getSignedOpenUrl(Bucket, Key, expiresIn = PRESIGN_TTL.open) {
+    throwIfNotRequestable(Key);
     const filename = quoteFilename(key2filename(Key));
     const type = inlineContentType(Key);
     const params = { Bucket, Key };
@@ -724,6 +725,159 @@ export function key2filename(key) {
     return key.replace(/\/+$/g, '').split('/').filter(Boolean).join('_') || 'download';
 }
 
+// Object keys as local paths (the streaming/File System Access download path)
+//
+// On the FSA path the user grants read/write on ONE directory and the object
+// keys then steer every path created under it -- and anyone with PutObject
+// chooses the keys. The folder structure is retained on purpose (feature).
+//
+//   - keyToPathSegments() validates the whole key before anything is created;
+//   - hidden entries (any dot-segment: .git/hooks/x, .vscode/tasks.json) are
+//     skipped unless the user opts in. A new file in an existing hidden
+//     directory is the code-execution vector, and it pre-exists nowhere;
+//   - existing files are skipped unless the user opts in. createWritable()
+//     swaps the target in atomically on close(): an aborted transfer never
+//     truncates anything, a completed one replaces the file.
+
+// Windows reserved device names, with or without an extension (CON, com1.txt).
+// https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+// Windows, macOS and Linux all cap a single file or folder name at 255 bytes.
+// We check it ourselves so an over-long name is reported as "segment longer
+// than 255 bytes" on its row, instead letting browser throwing its own error.
+const MAX_SEGMENT_BYTES = 255;
+const segmentBytes = new TextEncoder();
+
+function codedError(code, message) {
+    const err = new Error(message);
+    err.code = code;
+    return err;
+}
+
+// Split an object key into the folder + file names to create on disk
+// ('a/b/c.txt' -> ['a', 'b', 'c.txt']), or throw code 'UnsafeKey'.
+// Empty segments collapse ('a//b' -> 'a/b'), as the download always did.
+// Nothing else is changed: a name we cannot write safely is refused, never
+// silently renamed into something the user did not ask for.
+export function keyToPathSegments(key) {
+    const parts = String(key).split('/').filter(Boolean);
+    const unsafe = (why) => codedError('UnsafeKey', `${key}: ${why}`);
+    if (!parts.length) throw unsafe('no filename');
+    for (const p of parts) {
+        if (p === '.' || p === '..') throw unsafe('relative path segment');
+        // The browser refuses these itself: Chromium validates every name
+        // against a conservative Windows-safe set on EVERY platform (verified
+        // on macOS, where the OS itself would accept a colon), and answers
+        // with an opaque "TypeError: ... Name is not allowed". Refusing them
+        // here instead means the row says WHY, and says it in the list before
+        // the user picks a folder. Backslash is in the set because it is a
+        // path separator on Windows.
+        // eslint-disable-next-line no-control-regex
+        if (/[\\<>:"|?*\x00-\x1f\x7f]/.test(p)) throw unsafe('character the file system does not allow');
+        // Windows strips a trailing dot or space when creating the file, so
+        // "package.json." would silently write package.json
+        if (/[. ]$/.test(p)) throw unsafe('trailing dot or space');
+        if (WINDOWS_RESERVED.test(p)) throw unsafe('reserved device name');
+        if (segmentBytes.encode(p).length > MAX_SEGMENT_BYTES) throw unsafe('segment longer than 255 bytes');
+    }
+    return parts;
+}
+
+// Does this path contain a hidden file or folder? Any name starting with a dot
+// counts, at any depth: '.env' is hidden, and so is 'proj/.git/hooks/pre-push'
+// because of the '.git' in the middle.
+export function isHiddenPath(segments) {
+    return segments.some((s) => s.startsWith('.'));
+}
+
+// Can this key be requested from a browser at all?
+//
+// A pre-signed URL signs the path it was built with, but browsers resolve '.'
+// and '..' segments away before sending the request (the URL spec says they
+// must, and percent-encoding them does not help - %2E%2E counts as a dot
+// segment too). S3 then verifies the signature against the path that actually
+// arrived, finds a different one, and answers 403 SignatureDoesNotMatch -- a
+// raw XML page that also prints the caller's own signing details.
+//
+// So a key with a dot segment is unreachable from any browser, on every path
+// we have: window.open, fetch and the download anchor alike. Nothing we can do
+// about it, but we can say so plainly instead of sending the user to that
+// error page. (Verified: the same URL that fails in a browser succeeds with
+// `curl --path-as-is`, which does not normalize.)
+export function keyRequestableInBrowser(Key) {
+    return !String(Key).split('/').some((s) => s === '.' || s === '..');
+}
+
+function throwIfNotRequestable(Key) {
+    if (keyRequestableInBrowser(Key)) return;
+    throw codedError('UnrequestableKey', `${Key}: a browser cannot request this name (it contains "." or "..")`);
+}
+
+// Would this key be skipped? Answers from the key alone, so the download list
+// can flag rows up front - before the user has picked a folder. Returns null
+// when the file will be saved, or the reason it won't ('UnsafeKey', 'Hidden').
+// "Already exists" is not here: that one needs the chosen folder to look in.
+export function classifyDownloadKey(key, { includeHidden = false } = {}) {
+    let parts;
+    try {
+        parts = keyToPathSegments(key);
+    } catch (err) {
+        return err.code || 'UnsafeKey';
+    }
+    if (!includeHidden && isHiddenPath(parts)) return 'Hidden';
+    return null;
+}
+
+// Get ready to save one object: create the folders from its key inside the
+// folder the user picked, and open the file for writing. When saving the file
+// would be a "bad idea", nothing is written and the error says why (err.code):
+//   'UnsafeKey' - the name is not safe to write; we never touched the disk
+//   'Hidden'    - a hidden file or folder, and includeHidden was not set
+//   'Exists'    - the file is already there, and replaceExisting was not set
+
+// If a name is taken by the wrong kind of thing (a folder where the file goes,
+// or a file where a folder goes), the browser's own TypeMismatchError comes
+// back. Either way the object is skipped and the local file is left alone.
+
+export async function openWritableForKey(dirHandle, key, { replaceExisting = false, includeHidden = false } = {}) {
+    const parts = keyToPathSegments(key);
+    if (!includeHidden && isHiddenPath(parts)) throw codedError('Hidden', `${key}: hidden file or folder`);
+    const filename = parts.pop();
+    let dir = dirHandle;
+    for (const part of parts) {
+        dir = await nameCheck(key, () => dir.getDirectoryHandle(part, { create: true }));
+    }
+    let existing = null;
+    try {
+        existing = await dir.getFileHandle(filename); // probe: no create
+    } catch (err) {
+        if (err && err.name === 'TypeError') throw nameRejected(key);
+        if (!err || err.name !== 'NotFoundError') throw err;
+    }
+    if (existing && !replaceExisting) throw codedError('Exists', `${key}: already exists`);
+    const fileHandle = existing || await nameCheck(key, () => dir.getFileHandle(filename, { create: true }));
+    // keepExistingData defaults to false: a swap file, swapped in on close().
+    return fileHandle.createWritable();
+}
+
+// Safety net for names our own check let through. The browser answers a name
+// it will not accept with a bare TypeError, which would reach the user as
+// "Failed: TypeError"; turn it into the same refusal the validation produces.
+// Deliberately narrow: TypeError also means "failed to fetch" elsewhere in the
+// download, and that must stay distinguishable from a bad name.
+function nameRejected(key) {
+    return codedError('UnsafeKey', `${key}: the browser will not accept this name`);
+}
+
+async function nameCheck(key, call) {
+    try {
+        return await call();
+    } catch (err) {
+        if (err && err.name === 'TypeError') throw nameRejected(key);
+        throw err;
+    }
+}
+
 // Stream an object from S3 into a provided WritableStream (e.g. a File System
 // Access API writable), reporting progress via onProgress(loaded, total).
 // pipeTo honors backpressure, so nothing will be buffered in memory.
@@ -781,6 +935,9 @@ export async function streamObjectToWritable({
 // Note: once the link is clicked the browser owns the transfer, so an expired
 // link here shows as a browser download error the app never sees
 export async function nativeDownloadObject(Bucket, Key, expiresIn = PRESIGN_TTL.attachment) {
+    // The browser owns this transfer once the anchor is clicked, so a failure
+    // lands on an S3 error page the app never sees. Refuse up front.
+    throwIfNotRequestable(Key);
     const filename = key2filename(Key);
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn, { attachmentFilename: filename });
     const a = document.createElement('a');

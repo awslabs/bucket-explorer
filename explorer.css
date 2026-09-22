@@ -173,6 +173,21 @@ table.dataTable tbody tr {
     width: 0%;
 }
 
+/*
+ * Object keys are rendered verbatim in the object table and in the
+ * download/delete dialogs, and an S3 key can be 1024 characters with no
+ * spaces to break on. Without this, one such key widens its table past the
+ * dialog and past the window - which is worst exactly where it matters most,
+ * since those dialogs exist so the user can read what is about to happen.
+ * `anywhere` (not `break-word`) is the one that also shrinks the cell's
+ * min-content width, so the table itself stops growing; `break-word` is the
+ * fallback for engines without it.
+ */
+.table td {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
 @media (min-width: 768px) {
   .modal-xl {
     width: 90%;

@@ -12,28 +12,35 @@
 //     bar, preserving the object key's folder structure.
 //   - Non-Chromium based browsers: each object is downloaded by the browsers native download mechanism (no
 //     in-app progress); the row shows "Sent to browser".
+//
+// On the Chromium path the object names decide what gets written into the
+// folder the user picked - and whoever uploaded to the bucket chose those
+// names. So each file is checked before it is saved (openWritableForKey in
+// s3-service.js): unsafe names are refused, hidden files and names that are
+// already in the folder are skipped unless the user ticks the matching box.
+// What we can tell from the name alone is shown in the list right away, so the
+// user sees what will be skipped before picking a folder.
 
 import { state } from '../store.js';
 import {
     expandSelectionToObjects, streamObjectToWritable, nativeDownloadObject,
+    openWritableForKey, classifyDownloadKey, keyRequestableInBrowser,
     downloadSupportsFileSystem, bytesToSize, normalizeAwsError,
 } from '../s3-service.js';
 
 const CONCURRENCY = 3;
 const NATIVE_GAP_MS = 700; // space native anchor-triggered downloads. If not provided, sometimes donloads are failing before they actually began
 
-// Resolve (creating as needed) a writable stream for an object key inside the
-// chosen directory, recreating the key's folder structure.
-async function writableForKey(dirHandle, key) {
-    const parts = key.split('/').filter(Boolean);
-    const filename = parts.pop();
-    let dir = dirHandle;
-    for (const part of parts) {
-        dir = await dir.getDirectoryHandle(part, { create: true });
-    }
-    const fileHandle = await dir.getFileHandle(filename, { create: true });
-    return fileHandle.createWritable();
-}
+// Messages for the quasi "fail-closed" outcomes of the Streaming/File System Access path.
+const SKIP_MESSAGES = {
+    UnsafeKey: 'Unsafe name - skipped',
+    Hidden: 'Hidden - skipped',
+    Exists: 'Exists - skipped',
+    // A browser resolves "." and ".." away before sending the request, so the
+    // pre-signed URL no longer matches what was signed. Nothing to be done -
+    // say so instead of sending the user to an S3 error page.
+    UnrequestableKey: 'Name cannot be downloaded in a browser - skipped',
+};
 
 export default {
     props: { show: { type: Boolean, default: false } },
@@ -49,10 +56,42 @@ export default {
             controllers: [],
             pickError: null,
             fsSupported: downloadSupportsFileSystem(),
+            // Streaming/FSA path only. Both defaults are off: replacing a
+            // local file or writing dotfiles into the granted folder must be
+            // an explicit choice
+            replaceExisting: false,
+            includeHidden: false,
+            destName: '', // name of the picked directory, once picked
         };
     },
     computed: {
         title() { return state.view.bucket; },
+        // One entry per row: why it will be skipped, or null if it will be
+        // saved. Updates itself when the hidden-files box is ticked. We cannot
+        // say yet whether a file is already there - that needs the folder.
+        skipReasons() {
+            return this.rows.map((row) => {
+                // Applies to both strategies: no browser can fetch this key.
+                if (!keyRequestableInBrowser(row.fullkey)) return 'UnrequestableKey';
+                if (!this.fsSupported) return null;
+                return classifyDownloadKey(row.fullkey, { includeHidden: this.includeHidden });
+            });
+        },
+        writableCount() {
+            return this.skipReasons.filter((r) => r === null).length;
+        },
+        flaggedCount() {
+            return this.rows.length - this.writableCount;
+        },
+        savedCount() {
+            return this.rows.filter((r) => r.status === 'done' || r.status === 'native').length;
+        },
+        skippedCount() {
+            return this.rows.filter((r) => r.status === 'skipped').length;
+        },
+        failedCount() {
+            return this.rows.filter((r) => r.status === 'error').length;
+        },
     },
     watch: {
         show(open) {
@@ -69,6 +108,7 @@ export default {
             this.cancelled = false;
             this.controllers = [];
             this.pickError = null;
+            this.destName = '';
             try {
                 const objects = await expandSelectionToObjects({
                     Bucket: state.view.bucket,
@@ -79,7 +119,7 @@ export default {
                     size: o.size,
                     sizeText: o.size != null ? bytesToSize(o.size) : '',
                     percent: 0,
-                    status: '', // '', 'done', 'native', 'error', 'cancelled'
+                    status: '', // '', 'done', 'native', 'skipped', 'error', 'cancelled'
                     message: '',
                 }));
             } catch (rawErr) {
@@ -87,6 +127,11 @@ export default {
             } finally {
                 this.preparing = false;
             }
+        },
+        // Label shown in the list before the download starts.
+        pendingLabel(i) {
+            const reason = this.skipReasons[i];
+            return reason ? SKIP_MESSAGES[reason] : '';
         },
         async onDownload() {
             if (this.downloading || this.completed || !this.rows.length) return;
@@ -107,6 +152,7 @@ export default {
                         + 'Downloads, Desktop and Documents. Please choose (or create) a regular folder and try again.';
                     return;
                 }
+                this.destName = dirHandle.name || '';
                 this.downloading = true;
                 this.cancelled = false;
                 this.controllers = [];
@@ -128,7 +174,13 @@ export default {
                     const controller = new AbortController();
                     this.controllers.push(controller);
                     try {
-                        const writable = await writableForKey(dirHandle, row.fullkey);
+                        // This throws for a name we will not save (unsafe,
+                        // hidden, or already there) before we download
+                        // anything. markRowError turns it into the row label.
+                        const writable = await openWritableForKey(dirHandle, row.fullkey, {
+                            replaceExisting: this.replaceExisting,
+                            includeHidden: this.includeHidden,
+                        });
                         await streamObjectToWritable({
                             Bucket: bucket,
                             Key: row.fullkey,
@@ -172,6 +224,20 @@ export default {
             if (code === 'AbortError' || this.cancelled) {
                 row.status = 'cancelled';
                 row.message = 'Cancelled';
+            } else if (code === 'Hidden' || code === 'Exists') {
+                // Deliberate refusals, not failures: the file is left alone.
+                row.status = 'skipped';
+                row.message = SKIP_MESSAGES[code];
+            } else if (code === 'UnsafeKey' || code === 'UnrequestableKey') {
+                row.status = 'error';
+                row.message = SKIP_MESSAGES[code];
+            } else if (code === 'TypeMismatchError') {
+                // The name is taken locally by the wrong kind of thing: a
+                // folder sits where this file should go, or a file sits where
+                // one of its parent folders should. Renaming either side is
+                // the user's call. We just report on it and don't look back.
+                row.status = 'error';
+                row.message = 'Name clashes with a local folder/file - skipped';
             } else if (code === 'ExpiredPresign') {
                 // Must precede the 403 branch: an expired link is also a 403,
                 // not only Access Denied
@@ -197,7 +263,7 @@ export default {
         rowClass(row) {
             if (row.status === 'done' || row.status === 'native') return 'bg-success';
             if (row.status === 'error') return 'bg-danger';
-            if (row.status === 'cancelled') return 'bg-warning';
+            if (row.status === 'cancelled' || row.status === 'skipped') return 'bg-warning';
             return '';
         },
     },
@@ -216,14 +282,40 @@ export default {
             </div>
             <template v-if="!preparing && !prepareError">
               <p>The following {{ rows.length }} object(s) will be downloaded.</p>
-              <p v-if="fsSupported" class="text-muted">
-                You'll be asked to choose a destination folder; files are saved there with their folder structure.
-                Browsers block system folders (Downloads, Desktop, Documents), so pick or create a regular folder.
-              </p>
+              <template v-if="fsSupported">
+                <p class="text-muted">
+                  You'll be asked to choose a destination folder; files are saved there with their folder structure.
+                  Browsers block system folders (Downloads, Desktop, Documents), so pick or create a regular folder.
+                  Files that already exist in it, and hidden files or folders (names starting with a dot), are
+                  skipped unless you choose otherwise below.
+                </p>
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="dl-replace-existing"
+                         v-model="replaceExisting" :disabled="downloading || completed"/>
+                  <label class="form-check-label" for="dl-replace-existing">
+                    Replace files that already exist in the destination folder
+                  </label>
+                </div>
+                <div class="form-check" style="margin-bottom:8px;">
+                  <input class="form-check-input" type="checkbox" id="dl-include-hidden"
+                         v-model="includeHidden" :disabled="downloading || completed"/>
+                  <label class="form-check-label" for="dl-include-hidden">
+                    Include hidden files and folders (names starting with a dot)
+                  </label>
+                </div>
+                <p v-if="destName" class="text-muted">Saving into: <strong>{{ destName }}</strong></p>
+                <div v-if="flaggedCount && !downloading && !completed" class="alert alert-warning" role="alert">
+                  {{ flaggedCount }} of {{ rows.length }} object(s) will be skipped (see the Progress column).
+                </div>
+              </template>
               <p v-else class="text-muted">
                 Your browser will download each file individually (progress is shown in the browser's downloads).
               </p>
               <div v-if="pickError" class="alert alert-warning">{{ pickError }}</div>
+              <div v-if="completed" class="alert" :class="failedCount ? 'alert-danger' : 'alert-secondary'" role="alert">
+                {{ savedCount }} saved<span v-if="skippedCount">, {{ skippedCount }} skipped</span><span
+                  v-if="failedCount">, {{ failedCount }} failed</span>.
+              </div>
               <table class="table table-bordered table-hover table-striped">
                 <thead>
                   <tr><th>#</th><th>Object</th><th>Size</th><th>Progress</th></tr>
@@ -239,6 +331,7 @@ export default {
                           {{ row.message || (row.percent + '%') }}
                         </span>
                       </div>
+                      <small v-if="!row.status && pendingLabel(i)" class="text-warning">{{ pendingLabel(i) }}</small>
                     </td>
                   </tr>
                   <tr v-if="!rows.length">
@@ -256,6 +349,7 @@ export default {
                     :disabled="preparing || downloading || completed || !rows.length">
               <i class="fa fa-download fa-lg"></i>&nbsp;
               <span v-if="completed">Downloaded</span>
+              <span v-else-if="!downloading && fsSupported && flaggedCount">Download ({{ writableCount }} of {{ rows.length }})</span>
               <span v-else-if="!downloading">Download ({{ rows.length }})</span>
               <span v-else>Downloading...</span>
             </button>
