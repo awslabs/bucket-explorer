@@ -121,7 +121,7 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog modal-lg">
+      <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
           <div class="modal-header">
             <h4 class="modal-title">Upload to:&nbsp;{{ title }}</h4>
@@ -134,15 +134,18 @@ export default {
             <p>Please confirm that you want to upload the following files to S3.</p>
             <table class="table table-bordered table-hover table-striped">
               <thead>
-                <tr><th>#</th><th>Filename</th><th>Type</th><th>Size</th><th>Progress</th></tr>
+                <tr>
+                  <th class="col-fixed">#</th><th class="col-key">Filename</th><th class="col-fixed">Type</th>
+                  <th class="col-fixed">Size</th><th style="width:220px;">Progress</th>
+                </tr>
               </thead>
               <tbody>
                 <tr v-for="(row, i) in rows" :key="i">
-                  <td>{{ i + 1 }}</td>
-                  <td>{{ row.name }}</td>
-                  <td>{{ row.type }}</td>
-                  <td>{{ row.size }}</td>
-                  <td style="min-width:160px;">
+                  <td class="col-fixed">{{ i + 1 }}</td>
+                  <td class="col-key">{{ row.name }}</td>
+                  <td class="col-fixed">{{ row.type }}</td>
+                  <td class="col-fixed">{{ row.size }}</td>
+                  <td style="min-width:220px;">
                     <div class="progress" style="margin-bottom:0;">
                       <span class="progress-bar" :class="rowClass(row)" :style="{ width: row.percent + '%' }">
                         {{ row.message || (row.percent + '%') }}

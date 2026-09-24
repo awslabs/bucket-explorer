@@ -123,28 +123,28 @@ export default {
       <table class="table table-bordered table-hover table-striped" style="width:100%;">
         <thead>
           <tr>
-            <th class="text-center" style="width:20px;">Select</th>
-            <th>Object</th>
-            <th>Folder</th>
-            <th>Last Modified</th>
-            <th>Timestamp</th>
-            <th>Class</th>
-            <th>Size</th>
+            <th class="text-center col-fixed">Select</th>
+            <th class="col-key">Object</th>
+            <th class="col-fixed">Folder</th>
+            <th class="col-fixed">Last Modified</th>
+            <th class="col-fixed">Timestamp</th>
+            <th class="col-fixed">Class</th>
+            <th class="col-fixed">Size</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.key" :class="{ selected: isSelected(row) }">
-            <td class="text-center">
+            <td class="text-center col-fixed">
               <input type="checkbox" :checked="isSelected(row)" @change="toggleSelect(row)"/>
             </td>
-            <td>
+            <td class="col-key">
               <a href="#" @click.prevent="onRowClick(row)">{{ displayName(row) }}</a>
             </td>
-            <td>{{ folderColumn(row) }}</td>
-            <td>{{ fromNow(row.lastModified) }}</td>
-            <td>{{ timestamp(row.lastModified) }}</td>
-            <td>{{ storageText(row) }}</td>
-            <td>{{ sizeText(row) }}</td>
+            <td class="col-fixed">{{ folderColumn(row) }}</td>
+            <td class="col-fixed">{{ fromNow(row.lastModified) }}</td>
+            <td class="col-fixed">{{ timestamp(row.lastModified) }}</td>
+            <td class="col-fixed">{{ storageText(row) }}</td>
+            <td class="col-fixed">{{ sizeText(row) }}</td>
           </tr>
           <tr v-if="!rows.length && !view.loading">
             <td colspan="7" class="text-center text-muted">No objects</td>
