@@ -506,3 +506,37 @@ test('signOut clears storage, the expiry, and the in-memory id_token', async () 
         env.uninstall();
     }
 });
+
+// The default deployment (no config.json) never persists anything, and that
+// used to hide the only way to end a session: the sign-out button was gated on
+// a persisted session. The credentials still sit in memory for the life of the
+// page, so signOut() must clear them regardless -- and the SDK must stop
+// carrying them on the very next client it builds.
+test('signOut clears in-memory credentials even when nothing was persisted', async () => {
+    const { env, store } = await setupStore({ config: singleRoleConfig({ persist: false }) });
+    try {
+        fillIamKeyForm(store);
+        await store.applySettings();
+        assert.equal(store.state.view.active, true);
+        assert.equal(store.state.sessionPersisted, false, 'precondition: nothing stored');
+        assert.equal(env.sessionStorage.__map.size, 0, 'precondition: storage untouched');
+        const before = fake.clientConfigs.s3.at(-1);
+        assert.equal(before.credentials.accessKeyId, store.state.settings.cred.accessKeyId,
+            'precondition: the SDK client was built with the raw keys from the form');
+
+        store.signOut();
+
+        assert.deepEqual(store.state.settings.cred, { accessKeyId: '', secretAccessKey: '', sessionToken: '' });
+        assert.equal(store.state.view.active, false);
+        assert.equal(store.state.sessionExpiresAt, null);
+
+        // Any client built from now on must carry no credentials at all.
+        const built = fake.clientConfigs.s3.length;
+        await store.refresh().catch(() => {}); // fails without a bucket; we only need the client it constructs
+        if (fake.clientConfigs.s3.length > built) {
+            assert.equal('credentials' in fake.clientConfigs.s3.at(-1), false, 'SDK client still carries credentials');
+        }
+    } finally {
+        env.uninstall();
+    }
+});

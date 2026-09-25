@@ -81,7 +81,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 134 tests with Node's built-in runner. There is no browser and
+`npm test` runs 141 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -96,8 +96,9 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/utils.test.mjs` | date/path/size helpers and drag-and-drop directory expansion |
 | `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
 | `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path |
+| `test/app-shell.test.mjs` | the sign-out control is always reachable while a bucket is open, and clears the credentials |
 
-The two component tests run the Vue components' methods without Vue (no DOM
+The three component tests run the Vue components' methods without Vue (no DOM
 implementation is needed for logic). Not covered: template rendering and
 anything requiring a real browser or IdP, so the sign-in popup, the streaming
 download path and large uploads still warrant a manual check before a release.
@@ -172,7 +173,7 @@ through a Cognito Identity Pool and shows a role picker;
 
 - `persist-session: true` caches the active temporary (session-token)
   credentials + view state in `sessionStorage` so a page reload skips
-  re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted.
+  re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted. (Sign out itself is always available while a bucket is open, whether or not sessions are persisted.)
 - `role-selection: true` switches the OIDC path to a **Cognito Identity Pool** flow with a role picker (default `false` keeps the single-role behavior above). See [Role selection](#role-selection-multi-role). When enabled, `aws.roleArn`/`aws.durationSeconds` are ignored and `aws.identityPoolId`, `aws.identityPoolRegion`, and `aws.loginProviderKey` are required instead - the app fails fast with a clear message if they're missing (and, in the default mode, if `aws.roleArn` is missing).
 - `idp.identityProvider` (optional, either mode) is sent as the hosted UI's `identity_provider` parameter, so the sign-in popup skips the IdP chooser and goes straight to that upstream provider (e.g. a Cognito User Pool federated to Entra ID). Omit it to show the chooser as-is.
 - `aws.identityPoolRegion` may differ from `aws.region`: the identity pool can live in another region than the bucket. Multi-role credentials come from the identity pool's enhanced flow and are fixed at ~1 hour (that's why `durationSeconds` does not apply).
@@ -351,6 +352,10 @@ Bucket information (CORS + policy):
 ## Limitations
 
 - No silent refresh of expiring credentials - when a session expires, sign in again.
+- Credentials stay in the page's memory until you **sign out** (the door icon
+  in the toolbar), reload, or close the tab. Nothing is written to disk unless
+  `persist-session` is on, and even then only to this tab's `sessionStorage`.
+  There is no idle timeout: lock your screen when you walk away.
 - In the default OIDC mode, one IAM role per deployment. In-app multi-role
   selection is available with `role-selection: true`, which requires the
   Cognito User Pool + Identity Pool setup - see

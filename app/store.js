@@ -43,8 +43,9 @@ export const state = reactive({
     // claim (drives the picker); selectedArn is the role the app is using.
     oidc: { busy: false, signedIn: false, error: null, expiresAt: null, roles: [], selectedArn: null },
 
-    // True when a session is present in session storage. Drives the
-    // "sign out" button: with no persisted session there is nothing to clear.
+    // True when a session is present in session storage. Informational only:
+    // the "sign out" button does NOT depend on it, because the applied
+    // credentials live in memory for the life of the page either way.
     sessionPersisted: false,
 
     // Active session's credential expiry is driving the timer and
