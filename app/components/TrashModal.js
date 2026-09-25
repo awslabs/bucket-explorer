@@ -266,7 +266,7 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog modal-lg">
+      <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
           <div class="modal-header">
             <h4 class="modal-title">
@@ -319,18 +319,18 @@ export default {
             <table class="table table-bordered table-hover table-striped">
               <thead>
                 <tr>
-                  <th>#</th><th>Object</th><th>Folder</th><th>Class</th>
-                  <th>Objects</th><th>Size</th>
+                  <th class="col-fixed">#</th><th class="col-key">Object</th><th class="col-fixed">Folder</th>
+                  <th class="col-fixed">Class</th><th class="col-fixed">Objects</th><th class="col-fixed">Size</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(o, i) in rows" :key="o.key">
-                  <td>{{ i + 1 }}</td>
-                  <td>{{ o.object }}</td>
-                  <td>{{ o.folder }}</td>
-                  <td>{{ o.class }}</td>
-                  <td>{{ o.objects }}</td>
-                  <td>{{ o.realSize }}</td>
+                  <td class="col-fixed">{{ i + 1 }}</td>
+                  <td class="col-key">{{ o.object }}</td>
+                  <td class="col-fixed">{{ o.folder }}</td>
+                  <td class="col-fixed">{{ o.class }}</td>
+                  <td class="col-fixed">{{ o.objects }}</td>
+                  <td class="col-fixed">{{ o.realSize }}</td>
                 </tr>
               </tbody>
             </table>

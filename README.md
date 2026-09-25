@@ -20,8 +20,9 @@ It is a modernized fork/rewrite of the read-only upstream project
 - **Browse** a bucket folder-by-folder (delimiter `/`) or as a flat object list.
 - **Upload** individual files or **whole folders** - drag-and-drop, a file picker, or a dedicated folder picker (directory structure preserved as key prefixes). Large files use multipart uploads with per-file progress and cancel.
 - **Download** selected objects/folders:
-  - Chromium browsers stream straight to a folder you choose (File System Access API), preserving structure and handling very large files.
+  - Chromium browsers stream straight to a folder you choose (File System Access API), preserving structure and handling very large files. The download **fails closed per file**: names that already exist in that folder and hidden files or folders (names starting with a dot) are skipped unless you tick the matching option, unsafe names (`..`, reserved device names, control characters) are refused, and the list flags what will be skipped before you pick the folder. See [Downloading into a local folder](#downloading-into-a-local-folder).
   - Other browsers (Firefox/Safari) download per-object via pre-signed URLs.
+- **Open** a single object by clicking its row. Images, PDFs and text files (logs, JSON, CSV, config, source code) open in a new tab; `.html`, `.svg` and `.xml` open as **source** (view-source), they are not rendering; anything else downloads.
 - **Delete** objects and folders (expanded and deleted page by page with
   retry). Before anything is deleted the dialog **counts the objects the
   selection really covers** and shows the total size, warns when the bucket is
@@ -80,7 +81,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 112 tests with Node's built-in runner. There is no browser and
+`npm test` runs 141 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -90,14 +91,17 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/harness.test.mjs` | the fakes themselves, so a harness bug cannot be mistaken for a passing test |
 | `test/store-session.test.mjs` | session-persistence security: raw IAM keys and the OIDC `id_token` never reach `sessionStorage`, expiry handling, sign-out |
 | `test/oidc-client.test.mjs` | the PKCE popup client: S256 challenge, no client secret, CSRF `state` and origin defenses |
-| `test/s3-service.test.mjs` | the AWS layer: client config, presigning, retry/backoff, delete batching, download strategies |
+| `test/s3-service.test.mjs` | the AWS layer: client config, presigning (incl. the pinned click-to-open Content-Type), retry/backoff, delete batching, download strategies, object keys as local paths |
 | `test/store-oidc.test.mjs` | OIDC orchestration: config validation, role claims, role switching |
 | `test/utils.test.mjs` | date/path/size helpers and drag-and-drop directory expansion |
+| `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
+| `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path |
+| `test/app-shell.test.mjs` | the sign-out control is always reachable while a bucket is open, and clears the credentials |
 
-Not covered: the Vue components (would need a DOM implementation or a real
-browser) and anything requiring a real browser or IdP, so the sign-in popup,
-the streaming download path and large uploads still warrant a manual check
-before a release.
+The three component tests run the Vue components' methods without Vue (no DOM
+implementation is needed for logic). Not covered: template rendering and
+anything requiring a real browser or IdP, so the sign-in popup, the streaming
+download path and large uploads still warrant a manual check before a release.
 
 To try it locally, serve the repository root and open it in a browser:
 
@@ -169,7 +173,7 @@ through a Cognito Identity Pool and shows a role picker;
 
 - `persist-session: true` caches the active temporary (session-token)
   credentials + view state in `sessionStorage` so a page reload skips
-  re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted.
+  re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted. (Sign out itself is always available while a bucket is open, whether or not sessions are persisted.)
 - `role-selection: true` switches the OIDC path to a **Cognito Identity Pool** flow with a role picker (default `false` keeps the single-role behavior above). See [Role selection](#role-selection-multi-role). When enabled, `aws.roleArn`/`aws.durationSeconds` are ignored and `aws.identityPoolId`, `aws.identityPoolRegion`, and `aws.loginProviderKey` are required instead - the app fails fast with a clear message if they're missing (and, in the default mode, if `aws.roleArn` is missing).
 - `idp.identityProvider` (optional, either mode) is sent as the hosted UI's `identity_provider` parameter, so the sign-in popup skips the IdP chooser and goes straight to that upstream provider (e.g. a Cognito User Pool federated to Entra ID). Omit it to show the chooser as-is.
 - `aws.identityPoolRegion` may differ from `aws.region`: the identity pool can live in another region than the bucket. Multi-role credentials come from the identity pool's enhanced flow and are fixed at ~1 hour (that's why `durationSeconds` does not apply).
@@ -283,6 +287,50 @@ way back is on the bucket, not in the app:
   not a permission boundary — anyone holding the credential can call
   `DeleteObjects` directly.
 
+### Downloading into a local folder
+
+On Chromium browsers a folder download asks you for a destination folder and
+recreates the objects' folder structure inside it. That means **the object keys
+in the bucket decide which local paths get written**, and anyone who can put
+objects into the bucket chooses those keys. The app therefore fails closed per
+file, and tells you what it did on every row:
+
+- **Existing files are skipped**, not replaced, unless you tick *Replace files
+  that already exist*. A completed download would otherwise silently overwrite
+  a local file of the same name (`package.json`, `Makefile`, a document).
+- **Hidden files and folders are skipped** (any path segment starting with a
+  dot, e.g. `.git/hooks/post-checkout`, `.vscode/tasks.json`, `.env`) unless you
+  tick *Include hidden files and folders*. Dropping a new file into an existing
+  hidden folder is how a bucket could plant something your editor, shell or git
+  would run, so it is never the default.
+- **Unsafe names are refused** outright: `.` and `..` segments, control
+  characters, Windows reserved device names (`CON`, `NUL`, `COM1`...), names
+  ending in a dot or a space (Windows strips those, so `package.json.` would
+  write `package.json`), names longer than 255 bytes, and the characters no
+  file system accepts — `\ < > : " | ? *`. A refused key never touches the
+  disk, not even its parent folders.
+
+The list shows which rows will be skipped before you pick the folder, and the
+dialog shows the folder name it is saving into. Prefer an empty folder when you
+download something you did not put in the bucket yourself.
+
+Two of those rules are the browser's, not ours, and they apply on **every**
+operating system:
+
+- **Characters like `:` are refused even where the OS allows them.** Chromium
+  validates each name against a conservative, Windows-safe set on macOS and
+  Linux too, and answers an unacceptable name with an opaque `TypeError`. So an
+  object keyed `logs/2026-09-18T10:00:00Z.log` — a perfectly legal S3 key —
+  cannot be written into the folder you chose. The app reports it on the row
+  instead of failing mid-download.
+- **A key containing `.` or `..` cannot be fetched by a browser at all.** A
+  pre-signed URL signs the path it was built with, but browsers resolve those
+  segments away before sending, so S3 sees a different path and rejects the
+  signature. Such objects are refused on every path (open, download, folder
+  download) rather than sending you to an S3 error page. They are still
+  reachable with a client that does not normalise, e.g.
+  `curl --path-as-is "$(aws s3 presign s3://bucket/a/../key.txt)"`.
+
 ## Screenshots
 
 Folder view:
@@ -304,6 +352,10 @@ Bucket information (CORS + policy):
 ## Limitations
 
 - No silent refresh of expiring credentials - when a session expires, sign in again.
+- Credentials stay in the page's memory until you **sign out** (the door icon
+  in the toolbar), reload, or close the tab. Nothing is written to disk unless
+  `persist-session` is on, and even then only to this tab's `sessionStorage`.
+  There is no idle timeout: lock your screen when you walk away.
 - In the default OIDC mode, one IAM role per deployment. In-app multi-role
   selection is available with `role-selection: true`, which requires the
   Cognito User Pool + Identity Pool setup - see

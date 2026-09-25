@@ -3,12 +3,14 @@
 //
 // Object table + breadcrumb. Replaces the AngularJS ViewController plus the
 // jQuery/DataTables table. Folders sort before objects; clicking a folder
-// navigates into it; clicking an object downloads it via a short-lived
-// pre-signed URL.
+// navigates into it; clicking an object opens it in a new tab via a
+// short-lived pre-signed URL whose Content-Type is pinned by the app, not
+// taken from the object (see getSignedOpenUrl): types that can be shown
+// safely render inline, everything else downloads.
 
 import { state, navigateTo } from '../store.js';
 import {
-    getSignedDownloadUrl, PRESIGN_TTL, bytesToSize,
+    getSignedOpenUrl, bytesToSize,
     fullpath2filename, prefix2folder, fullpath2pathname, mapStorage, normalizeAwsError,
 } from '../s3-service.js';
 import { fromNow, formatTimestamp } from '../date-utils.js';
@@ -80,12 +82,12 @@ export default {
             if (row.isFolder) {
                 navigateTo(row.key);
             } else {
-                this.download(row);
+                this.openObject(row);
             }
         },
-        async download(row) {
+        async openObject(row) {
             try {
-                const url = await getSignedDownloadUrl(state.view.bucket, row.key, PRESIGN_TTL.open);
+                const url = await getSignedOpenUrl(state.view.bucket, row.key);
                 window.open(url, '_blank', 'noopener,noreferrer');
             } catch (err) {
                 state.view.error = normalizeAwsError(err);
@@ -121,28 +123,28 @@ export default {
       <table class="table table-bordered table-hover table-striped" style="width:100%;">
         <thead>
           <tr>
-            <th class="text-center" style="width:20px;">Select</th>
-            <th>Object</th>
-            <th>Folder</th>
-            <th>Last Modified</th>
-            <th>Timestamp</th>
-            <th>Class</th>
-            <th>Size</th>
+            <th class="text-center col-fixed">Select</th>
+            <th class="col-key">Object</th>
+            <th class="col-fixed">Folder</th>
+            <th class="col-fixed">Last Modified</th>
+            <th class="col-fixed">Timestamp</th>
+            <th class="col-fixed">Class</th>
+            <th class="col-fixed">Size</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.key" :class="{ selected: isSelected(row) }">
-            <td class="text-center">
+            <td class="text-center col-fixed">
               <input type="checkbox" :checked="isSelected(row)" @change="toggleSelect(row)"/>
             </td>
-            <td>
+            <td class="col-key">
               <a href="#" @click.prevent="onRowClick(row)">{{ displayName(row) }}</a>
             </td>
-            <td>{{ folderColumn(row) }}</td>
-            <td>{{ fromNow(row.lastModified) }}</td>
-            <td>{{ timestamp(row.lastModified) }}</td>
-            <td>{{ storageText(row) }}</td>
-            <td>{{ sizeText(row) }}</td>
+            <td class="col-fixed">{{ folderColumn(row) }}</td>
+            <td class="col-fixed">{{ fromNow(row.lastModified) }}</td>
+            <td class="col-fixed">{{ timestamp(row.lastModified) }}</td>
+            <td class="col-fixed">{{ storageText(row) }}</td>
+            <td class="col-fixed">{{ sizeText(row) }}</td>
           </tr>
           <tr v-if="!rows.length && !view.loading">
             <td colspan="7" class="text-center text-muted">No objects</td>

@@ -28,7 +28,10 @@ export default {
     },
     computed: {
         view() { return state.view; },
-        hasPersistedSession() { return state.sessionPersisted; },
+        // Note: there is deliberately no `hasPersistedSession` gate for the
+        // sign-out button any more. Credentials sit in memory for the life of
+        // the page whether or not a session is persisted, so there is always
+        // something to clear while a bucket is open.
         anyModalOpen() { return this.modal !== null; },
         selectedCount() { return state.view.selected.length; },
         // Session countdown: ms until the active credentials expire (null when
@@ -150,7 +153,7 @@ export default {
                   <span class="btn fa fa-sync fa-2x text-white" title="Refresh" style="cursor:pointer;"
                         @click="refreshNow()"></span>
                   <span class="btn fa fa-sign-out-alt fa-2x text-white" title="Sign out" style="cursor:pointer;"
-                        v-if="hasPersistedSession" @click="doSignOut()"></span>
+                        @click="doSignOut()"></span>
                   <span class="btn fa fa-cog fa-2x text-white" title="Settings" style="cursor:pointer;"
                         @click="open('settings')"></span>
                 </div>

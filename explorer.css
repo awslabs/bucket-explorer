@@ -173,6 +173,36 @@ table.dataTable tbody tr {
     width: 0%;
 }
 
+/*
+ * Long names in tables.
+ *
+ * Object keys are shown verbatim in the object table and in the upload,
+ * download and delete dialogs, and an S3 key can be 1024 characters with no
+ * spaces to break on. One such key used to widen its table past the dialog
+ * and past the window - worst exactly where it matters most, since those
+ * dialogs exist so the user can read what is about to happen.
+ *
+ * Only the name column is allowed to wrap. Letting every cell wrap instead
+ * made the name column take all the width and squeezed the others until "11"
+ * and "18 Bytes" broke onto two lines. So:
+ *   .col-key    the one column that may wrap; `anywhere` (not `break-word`)
+ *               also shrinks the cell's minimum width, which is what stops the
+ *               table growing; `break-word` is the fallback for older engines.
+ *   .col-fixed  short values (row number, size, type, class, counts): never
+ *               wrap, and take exactly the width their content needs.
+ */
+.table td.col-key,
+.table th.col-key {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+.table td.col-fixed,
+.table th.col-fixed {
+    white-space: nowrap;
+    width: 1%;
+}
+
 @media (min-width: 768px) {
   .modal-xl {
     width: 90%;
