@@ -454,7 +454,7 @@ function saveSession() {
 // was restored and the view was refreshed.
 export async function restoreSession() {
     if (!_persistSession) return false;
-    let blob = null;
+    let blob;
     try {
         blob = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
     } catch {

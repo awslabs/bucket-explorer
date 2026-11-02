@@ -354,7 +354,7 @@ and shipped in dist/vendor/, then loaded by the browser from the app's own
 origin (see the import map and <link> tags in index.html). Their code is
 redistributed, so each license text is reproduced in full below.
 
-* Vue @ 3.5.13
+* Vue @ 3.5.44
   License:   MIT
   Copyright: Copyright (c) 2013-present, Yuxi (Evan) You and Vue contributors
   Homepage:  https://github.com/vuejs/core
