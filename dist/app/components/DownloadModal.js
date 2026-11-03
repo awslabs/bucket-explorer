@@ -13,6 +13,12 @@
 //   - Non-Chromium based browsers: each object is downloaded by the browsers native download mechanism (no
 //     in-app progress); the row shows "Sent to browser".
 //
+// Local names are relative to the folder being browsed when the dialog opened
+// (state.view.prefix): browsing photos/2026/ and downloading cat.png gives
+// cat.png, not photos/2026/cat.png. Each row carries both: `fullkey` is what
+// S3 is asked for, `localKey` is what is written (or, on the native path,
+// flattened into the filename). See relativeKey() in s3-service.js.
+//
 // On the Chromium path the object names decide what gets written into the
 // folder the user picked - and whoever uploaded to the bucket chose those
 // names. So each file is checked before it is saved (openWritableForKey in
@@ -24,7 +30,7 @@
 import { state } from '../store.js';
 import {
     expandSelectionToObjects, streamObjectToWritable, nativeDownloadObject,
-    openWritableForKey, classifyDownloadKey, keyRequestableInBrowser,
+    openWritableForKey, classifyDownloadKey, keyRequestableInBrowser, relativeKey,
     downloadSupportsFileSystem, bytesToSize, normalizeAwsError,
 } from '../s3-service.js';
 
@@ -62,6 +68,10 @@ export default {
             replaceExisting: false,
             includeHidden: false,
             destName: '', // name of the picked directory, once picked
+            // The folder being browsed when the dialog opened; local names
+            // are relative to it. Captured in prepare() so a navigation
+            // behind the dialog cannot change what is written.
+            basePrefix: '',
         };
     },
     computed: {
@@ -72,9 +82,11 @@ export default {
         skipReasons() {
             return this.rows.map((row) => {
                 // Applies to both strategies: no browser can fetch this key.
+                // This is about the request, so it looks at the full key.
                 if (!keyRequestableInBrowser(row.fullkey)) return 'UnrequestableKey';
                 if (!this.fsSupported) return null;
-                return classifyDownloadKey(row.fullkey, { includeHidden: this.includeHidden });
+                // This is about what gets written, so it looks at the local path.
+                return classifyDownloadKey(row.localKey, { includeHidden: this.includeHidden });
             });
         },
         writableCount() {
@@ -109,6 +121,7 @@ export default {
             this.controllers = [];
             this.pickError = null;
             this.destName = '';
+            this.basePrefix = state.view.prefix || '';
             try {
                 const objects = await expandSelectionToObjects({
                     Bucket: state.view.bucket,
@@ -116,6 +129,7 @@ export default {
                 });
                 this.rows = objects.map((o) => ({
                     fullkey: o.key,
+                    localKey: relativeKey(o.key, this.basePrefix),
                     size: o.size,
                     sizeText: o.size != null ? bytesToSize(o.size) : '',
                     percent: 0,
@@ -177,7 +191,9 @@ export default {
                         // This throws for a name we will not save (unsafe,
                         // hidden, or already there) before we download
                         // anything. markRowError turns it into the row label.
-                        const writable = await openWritableForKey(dirHandle, row.fullkey, {
+                        // The local path is the key relative to the folder
+                        // being browsed; the fetch below uses the full key.
+                        const writable = await openWritableForKey(dirHandle, row.localKey, {
                             replaceExisting: this.replaceExisting,
                             includeHidden: this.includeHidden,
                         });
@@ -208,7 +224,7 @@ export default {
             for (const row of this.rows) {
                 if (this.cancelled) break;
                 try {
-                    await nativeDownloadObject(bucket, row.fullkey);
+                    await nativeDownloadObject(bucket, row.fullkey, { localKey: row.localKey });
                     row.percent = 100;
                     row.status = 'native';
                     row.message = 'Sent to browser';
@@ -281,10 +297,15 @@ export default {
               Error: {{ prepareError.message || prepareError.code || prepareError }}
             </div>
             <template v-if="!preparing && !prepareError">
-              <p>The following {{ rows.length }} object(s) will be downloaded.</p>
+              <p>
+                The following {{ rows.length }} object(s) will be downloaded<template v-if="basePrefix">
+                from <span class="be-mono">{{ basePrefix }}</span></template>.
+              </p>
               <template v-if="fsSupported">
                 <p class="text-muted">
-                  You'll be asked to choose a destination folder; files are saved there with their folder structure.
+                  You'll be asked to choose a destination folder. Files are saved there under the paths shown below,
+                  <template v-if="basePrefix">relative to <span class="be-mono">{{ basePrefix }}</span>, </template>so
+                  the folder structure below the current folder is kept.
                   Browsers block system folders (Downloads, Desktop, Documents), so pick or create a regular folder.
                   Files that already exist in it, and hidden files or folders (names starting with a dot), are
                   skipped unless you choose otherwise below.
@@ -310,6 +331,8 @@ export default {
               </template>
               <p v-else class="text-muted">
                 Your browser will download each file individually (progress is shown in the browser's downloads).
+                Folders cannot be created this way, so a path like <span class="be-mono">a/b.txt</span> is saved as
+                <span class="be-mono">a_b.txt</span>.
               </p>
               <div v-if="pickError" class="alert alert-warning">{{ pickError }}</div>
               <div v-if="completed" class="alert" :class="failedCount ? 'alert-danger' : 'alert-secondary'" role="alert">
@@ -326,7 +349,7 @@ export default {
                 <tbody>
                   <tr v-for="(row, i) in rows" :key="i">
                     <td class="col-fixed">{{ i + 1 }}</td>
-                    <td class="col-key">{{ row.fullkey }}</td>
+                    <td class="col-key" :title="row.fullkey !== row.localKey ? row.fullkey : null">{{ row.localKey }}</td>
                     <td class="col-fixed">{{ row.sizeText }}</td>
                     <td style="min-width:220px;">
                       <div class="progress" style="margin-bottom:0;">
