@@ -725,11 +725,30 @@ export function key2filename(key) {
     return key.replace(/\/+$/g, '').split('/').filter(Boolean).join('_') || 'download';
 }
 
+// Browsing `photos/2026/`, `photos/2026/cat.png` becomes `cat.png`; 
+// selecting the folder `2026/` from `photos/` keeps `2026/cat.png`, 
+// so structure *under* the current folder survives and two
+// selected folders will not/should not (probably) collide. 
+//
+// The S3 request itself always uses the full key; only the local name changes.
+// Anything that does not start with the prefix (should not happen for a
+// selection made in that view) keeps its full key rather than being guessed.
+export function relativeKey(key, prefix) {
+    const k = String(key);
+    const p = String(prefix || '');
+    if (!p || !k.startsWith(p)) return k;
+    const rest = k.slice(p.length);
+    return rest || k; // the key *is* the prefix (a placeholder): nothing to strip to
+}
+
 // Object keys as local paths (the streaming/File System Access download path)
 //
 // On the FSA path the user grants read/write on ONE directory and the object
 // keys then steer every path created under it -- and anyone with PutObject
-// chooses the keys. The folder structure is retained on purpose (feature).
+// chooses the keys. The folder structure *below the folder being browsed* is
+// retained on purpose (feature); the part above it is stripped first, see
+// relativeKey(). Every check below runs on that relative path, which is the
+// path that actually gets written.
 //
 //   - keyToPathSegments() validates the whole key before anything is created;
 //   - hidden entries (any dot-segment: .git/hooks/x, .vscode/tasks.json) are
@@ -768,7 +787,7 @@ export function keyToPathSegments(key) {
         // The browser refuses these itself: Chromium validates every name
         // against a conservative Windows-safe set on EVERY platform (verified
         // on macOS, where the OS itself would accept a colon), and answers
-        // with an opaque "TypeError: ... Name is not allowed". Refusing them
+        // with an "TypeError: ... Name is not allowed". Refusing them
         // here instead means the row says WHY, and says it in the list before
         // the user picks a folder. Backslash is in the set because it is a
         // path separator on Windows.
@@ -934,11 +953,13 @@ export async function streamObjectToWritable({
 // The browser handles the transfer (and its progress) - normal behavior.
 // Note: once the link is clicked the browser owns the transfer, so an expired
 // link here shows as a browser download error the app never sees
-export async function nativeDownloadObject(Bucket, Key, expiresIn = PRESIGN_TTL.attachment) {
+// `localKey` is the name the file gets on the user's disk (see relativeKey);
+// it defaults to the full key. The request always fetches `Key`.
+export async function nativeDownloadObject(Bucket, Key, { expiresIn = PRESIGN_TTL.attachment, localKey = Key } = {}) {
     // The browser owns this transfer once the anchor is clicked, so a failure
     // lands on an S3 error page the app never sees. Refuse up front.
     throwIfNotRequestable(Key);
-    const filename = key2filename(Key);
+    const filename = key2filename(localKey);
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn, { attachmentFilename: filename });
     const a = document.createElement('a');
     a.href = url;

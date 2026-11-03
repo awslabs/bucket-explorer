@@ -353,6 +353,48 @@ test('key2filename flattens keys into safe filenames', async () => {
     }
 });
 
+test('relativeKey strips the browsed prefix and keeps what is below it', async () => {
+    const { env, svc } = await setup();
+    try {
+        assert.equal(svc.relativeKey('photos/2026/cat.png', 'photos/2026/'), 'cat.png');
+        assert.equal(svc.relativeKey('photos/2026/trip/day1.jpg', 'photos/2026/'), 'trip/day1.jpg',
+            'structure below the current folder survives');
+        assert.equal(svc.relativeKey('photos/2026/cat.png', 'photos/'), '2026/cat.png');
+
+        // No prefix (bucket root / flat view): unchanged.
+        assert.equal(svc.relativeKey('photos/2026/cat.png', ''), 'photos/2026/cat.png');
+        assert.equal(svc.relativeKey('photos/2026/cat.png', undefined), 'photos/2026/cat.png');
+        assert.equal(svc.relativeKey('photos/2026/cat.png', null), 'photos/2026/cat.png');
+
+        // Not under the prefix: never guessed, the full key is kept.
+        assert.equal(svc.relativeKey('other/x.txt', 'photos/'), 'other/x.txt');
+        // A prefix match must be a string prefix, not a "folder" match: 'photos'
+        // without the slash is not the browsed folder, so nothing is stripped
+        // from a key that merely starts with those letters either way.
+        assert.equal(svc.relativeKey('photosX/x.txt', 'photos/'), 'photosX/x.txt');
+
+        // The key IS the prefix (a placeholder object): nothing left to name,
+        // so the full key is returned rather than an empty string.
+        assert.equal(svc.relativeKey('photos/', 'photos/'), 'photos/');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('nativeDownloadObject names the file from localKey but requests Key', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        await svc.nativeDownloadObject('my-bucket', 'photos/2026/trip/day1.jpg', { localKey: 'trip/day1.jpg' });
+
+        const call = fake.presignCalls[0];
+        assert.equal(call.input.Key, 'photos/2026/trip/day1.jpg');
+        assert.equal(call.input.ResponseContentDisposition, 'attachment; filename="trip_day1.jpg"');
+        assert.equal(env.document.__created.at(-1).download, 'trip_day1.jpg');
+    } finally {
+        env.uninstall();
+    }
+});
+
 // ---------------------------------------------------------------------------
 // Retry / backoff (via the public deleteObjects)
 // ---------------------------------------------------------------------------

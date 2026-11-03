@@ -22,8 +22,8 @@ It is a modernized fork/rewrite of the read-only upstream project
 - **Browse** a bucket folder-by-folder (delimiter `/`) or as a flat object list.
 - **Upload** individual files or **whole folders** - drag-and-drop, a file picker, or a dedicated folder picker (directory structure preserved as key prefixes). Large files use multipart uploads with per-file progress and cancel.
 - **Download** selected objects/folders:
-  - Chromium browsers stream straight to a folder you choose (File System Access API), preserving structure and handling very large files. The download **fails closed per file**: names that already exist in that folder and hidden files or folders (names starting with a dot) are skipped unless you tick the matching option, unsafe names (`..`, reserved device names, control characters) are refused, and the list flags what will be skipped before you pick the folder. See [Downloading into a local folder](#downloading-into-a-local-folder).
-  - Other browsers (Firefox/Safari) download per-object via pre-signed URLs.
+  - Chromium browsers stream straight to a folder you choose (File System Access API), handling very large files. Paths are **relative to the folder you're browsing**: downloading `cat.png` from inside `photos/2026/` gives you `cat.png`, and a selected sub-folder keeps its structure below that. The download **fails closed per file**: names that already exist in that folder and hidden files or folders (names starting with a dot) are skipped unless you tick the matching option, unsafe names (`..`, reserved device names, control characters) are refused, and the list flags what will be skipped before you pick the folder. See [Downloading into a local folder](#downloading-into-a-local-folder).
+  - Other browsers (Firefox/Safari) download per-object via pre-signed URLs. The browser can't create folders, so the same relative path is flattened into the filename (`trip/day1.jpg` becomes `trip_day1.jpg`).
 - **Open** a single object by clicking its row. Images, PDFs and text files (logs, JSON, CSV, config, source code) open in a new tab; `.html`, `.svg` and `.xml` open as **source** (view-source), they are not rendering; anything else downloads.
 - **Delete** objects and folders (expanded and deleted page by page with
   retry). Before anything is deleted the dialog **counts the objects the
@@ -300,10 +300,17 @@ way back is on the bucket, not in the app:
 ### Downloading into a local folder
 
 On Chromium browsers a folder download asks you for a destination folder and
-recreates the objects' folder structure inside it. That means **the object keys
-in the bucket decide which local paths get written**, and anyone who can put
-objects into the bucket chooses those keys. The app therefore fails closed per
-file, and tells you what it did on every row:
+recreates the objects' folder structure inside it, **relative to the folder you
+are browsing**. From inside `photos/2026/`, `cat.png` is saved as `cat.png` and
+a selected sub-folder `trip/` as `trip/...`; the `photos/2026/` part is not
+recreated locally. (At the bucket root, or in the flat view with no initial
+prefix, the full key is the path.) The dialog lists the exact local path of
+every row before you pick the folder.
+
+That still means **the object keys in the bucket decide which local paths get
+written**, and anyone who can put objects into the bucket chooses those keys.
+The app therefore fails closed per file, checking the *local* path it is about
+to write, and tells you what it did on every row:
 
 - **Existing files are skipped**, not replaced, unless you tick *Replace files
   that already exist*. A completed download would otherwise silently overwrite
