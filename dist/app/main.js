@@ -10,6 +10,11 @@
 import { createApp } from 'vue';
 import App from './App.js';
 import { loadOidcConfig, restoreSession } from './store.js';
+import { initTheme } from './theme.js';
+
+// First, so the page is already in the remembered theme while the config and
+// session loads below are in flight.
+initTheme();
 
 await loadOidcConfig();
 await restoreSession();

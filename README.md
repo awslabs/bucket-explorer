@@ -15,6 +15,8 @@ It is a modernized fork/rewrite of the read-only upstream project
 
 ![Main view](screenshots/explorer-main-private.png)
 
+*Screenshot of an earlier version; the current UI is restyled (see [Screenshots](#screenshots)).*
+
 ## Features
 
 - **Browse** a bucket folder-by-folder (delimiter `/`) or as a flat object list.
@@ -32,6 +34,7 @@ It is a modernized fork/rewrite of the read-only upstream project
 - **Create folders** (zero-byte objects with a trailing slash).
 - **View** a bucket's CORS configuration and bucket policy.
 - **Optional session persistence** with a live **expiry countdown** (amber under 30 min, red under 15 min) and a pre-upload warning so a large upload isn't started against credentials that will expire mid-transfer.
+- **Light and dark mode.** The sun/moon button at the top right switches themes; light is the default. The choice is remembered in the browser's `localStorage` (it's the only thing the app stores there, and it survives sign-out).
 
 ## Authentication
 
@@ -81,7 +84,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 141 tests with Node's built-in runner. There is no browser and
+`npm test` runs 149 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -97,6 +100,7 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
 | `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path |
 | `test/app-shell.test.mjs` | the sign-out control is always reachable while a bucket is open, and clears the credentials |
+| `test/theme.test.mjs` | light/dark theme: light by default, the stored choice is applied, unknown stored values never reach the page, a broken `localStorage` doesn't break the theme |
 
 The three component tests run the Vue components' methods without Vue (no DOM
 implementation is needed for logic). Not covered: template rendering and
@@ -110,7 +114,13 @@ python3 -m http.server 8765
 # open http://localhost:8765/
 ```
 
-Then open **Settings**, enter the bucket name and region, provide credentials (or sign in with OIDC), and click **Query S3**.
+Then, in **Settings** (it opens by itself on first load), choose the region and bucket, provide credentials (or sign in with OIDC), and click **Open bucket**.
+
+### Around the page
+
+- **Top bar:** the bucket you're in, then the toolbar - new folder, upload files, upload folder, info, refresh, settings, sign out - and the light/dark toggle at the far right. The **Download** and **Delete** buttons appear once you tick at least one row and show how many rows are selected. When the session has an expiry, a countdown pill sits in front of the toolbar.
+- **Path bar:** the breadcrumb (click any segment to jump up), a *Hide folders* switch, and the object count.
+- **Table:** click a folder to enter it, click an object to open it, tick the checkbox to select it. Folders are bold; objects get an icon from their extension. Drop files anywhere on the page to upload them into the current folder.
 
 ## Configuration
 
@@ -333,6 +343,11 @@ operating system:
 
 ## Screenshots
 
+> The screenshots below predate the current look (they show the original
+> blue header and bordered table). The layout and workflow are the same;
+> the chrome, the Settings dialog and the light/dark theme are not pictured
+> yet.
+
 Folder view:
 
 ![Folder view](screenshots/explorer-folder.png)
@@ -355,7 +370,9 @@ Bucket information (CORS + policy):
 - Credentials stay in the page's memory until you **sign out** (the door icon
   in the toolbar), reload, or close the tab. Nothing is written to disk unless
   `persist-session` is on, and even then only to this tab's `sessionStorage`.
-  There is no idle timeout: lock your screen when you walk away.
+  (The light/dark choice is the one exception: it goes to `localStorage`, and
+  it is the only thing stored there.) There is no idle timeout: lock your
+  screen when you walk away.
 - In the default OIDC mode, one IAM role per deployment. In-app multi-role
   selection is available with `role-selection: true`, which requires the
   Cognito User Pool + Identity Pool setup - see

@@ -1,12 +1,13 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Root component: page panel, header controls, breadcrumb/table, drag-drop
-// upload zone, and all modals. Replaces the AngularJS page shell + the
-// ViewController toolbar.
+// Root component: top bar (brand, bucket chip, toolbar, theme toggle), the
+// explorer surface or the welcome panel, the drag-drop upload overlay, and
+// all modals. Replaces the AngularJS page shell + the ViewController toolbar.
 
 import { state, signOut, refresh } from './store.js';
 import { getFilesFromDataTransfer } from './file-utils.js';
+import { currentTheme, toggleTheme } from './theme.js';
 import SettingsModal from './components/SettingsModal.js';
 import ObjectTable from './components/ObjectTable.js';
 import AddFolderModal from './components/AddFolderModal.js';
@@ -24,6 +25,9 @@ export default {
             state,
             modal: null, // 'settings' | 'addfolder' | 'info' | 'upload' | 'trash' | 'download' | null
             dragover: false,
+            // Mirrors the data-bs-theme attribute (set by theme.js) so the
+            // toggle button can render the right icon reactively.
+            theme: currentTheme(),
         };
     },
     computed: {
@@ -34,6 +38,10 @@ export default {
         // something to clear while a bucket is open.
         anyModalOpen() { return this.modal !== null; },
         selectedCount() { return state.view.selected.length; },
+        isDark() { return this.theme === 'dark'; },
+        themeToggleTitle() {
+            return this.isDark ? 'Switch to light mode' : 'Switch to dark mode';
+        },
         // Session countdown: ms until the active credentials expire (null when
         // the session has no expiry, e.g. raw IAM keys -> the badge is hidden).
         sessionRemainingMs() {
@@ -56,9 +64,9 @@ export default {
         sessionTimerClass() {
             const ms = this.sessionRemainingMs;
             if (ms === null) return '';
-            if (ms <= 15 * 60 * 1000) return 'bg-danger'; // < 15 min: red
-            if (ms <= 30 * 60 * 1000) return 'bg-warning text-dark'; // < 30 min: amber
-            return 'bg-light text-dark';
+            if (ms <= 15 * 60 * 1000) return 'be-pill-danger'; // < 15 min: red
+            if (ms <= 30 * 60 * 1000) return 'be-pill-warn'; // < 30 min: amber
+            return 'be-pill-ok';
         },
     },
     mounted() {
@@ -72,6 +80,7 @@ export default {
         open(name) { this.modal = name; },
         close() { this.modal = null; },
         refreshNow() { refresh(); },
+        switchTheme() { this.theme = toggleTheme(); },
         doSignOut() {
             signOut();
             this.modal = 'settings';
@@ -119,54 +128,91 @@ export default {
         },
     },
     template: `
-    <div id="page-wrapper">
-      <div class="row">
-        <div class="col-lg-12">
-          <div class="card"
-               :class="{ dragover: dragover }"
-               @dragover.prevent="dragover = true"
-               @dragleave.prevent="dragover = false"
-               @drop.prevent="onDrop">
+    <div id="page-wrapper" class="be-app">
 
-            <div class="card-header bg-primary text-white">
-              <div class="float-start">
-                <div class="title">Bucket Explorer</div>
-              </div>
-              <div class="float-end" v-if="view.active">
-                <span v-if="sessionTimerLabel" class="badge align-middle" :class="sessionTimerClass"
-                      style="margin-right:8px;" title="Time until your session credentials expire">
-                  {{ sessionTimerLabel }}
-                </span>
-                <div class="btn-group">
-                  <span class="btn fa fa-folder-plus fa-2x text-white" title="New folder" style="cursor:pointer;"
-                        @click="open('addfolder')"></span>
-                  <span class="btn fa fa-cloud-upload-alt fa-2x text-white" title="Upload files" style="cursor:pointer;"
-                        @click="openUploadPicker()"></span>
-                  <span class="btn fa fa-folder-open fa-2x text-white" title="Upload folder" style="cursor:pointer;"
-                        @click="openFolderPicker()"></span>
-                  <span class="btn fa fa-download fa-2x text-white" title="Download selected" style="cursor:pointer;"
-                        v-if="selectedCount" @click="openDownload()"></span>
-                  <span class="btn fa fa-trash-alt fa-2x text-white" title="Delete selected" style="cursor:pointer;"
-                        v-if="selectedCount" @click="open('trash')"></span>
-                  <span class="btn fa fa-info-circle fa-2x text-white" title="Info" style="cursor:pointer;"
-                        @click="open('info')"></span>
-                  <span class="btn fa fa-sync fa-2x text-white" title="Refresh" style="cursor:pointer;"
-                        @click="refreshNow()"></span>
-                  <span class="btn fa fa-sign-out-alt fa-2x text-white" title="Sign out" style="cursor:pointer;"
-                        @click="doSignOut()"></span>
-                  <span class="btn fa fa-cog fa-2x text-white" title="Settings" style="cursor:pointer;"
-                        @click="open('settings')"></span>
-                </div>
-              </div>
-            </div>
+      <header class="be-topbar">
+        <div class="be-brand">
+          <span class="be-brand-mark" aria-hidden="true"><i class="fa fa-cubes"></i></span>
+          <span class="be-brand-name">Bucket Explorer</span>
+          <span v-if="view.active" class="be-bucket-chip" :title="'Bucket: ' + view.bucket">
+            <i class="fa fa-database" aria-hidden="true"></i><span class="be-bucket-name">{{ view.bucket }}</span>
+          </span>
+        </div>
 
-            <div class="card-body">
-              <object-table v-if="view.active"></object-table>
-              <p v-else class="text-muted">Use Settings to choose a bucket and credentials.</p>
-            </div>
+        <div class="be-topbar-actions">
+          <div class="be-toolbar" v-if="view.active">
+            <span v-if="sessionTimerLabel" class="be-pill be-session" :class="sessionTimerClass"
+                  title="Time until your session credentials expire">
+              <i class="fa fa-clock" aria-hidden="true"></i>{{ sessionTimerLabel }}
+            </span>
+            <button type="button" class="be-icon-btn" title="New folder" @click="open('addfolder')">
+              <i class="fa fa-folder-plus" aria-hidden="true"></i><span class="visually-hidden">New folder</span>
+            </button>
+            <button type="button" class="be-icon-btn" title="Upload files" @click="openUploadPicker()">
+              <i class="fa fa-cloud-upload-alt" aria-hidden="true"></i><span class="visually-hidden">Upload files</span>
+            </button>
+            <button type="button" class="be-icon-btn" title="Upload folder" @click="openFolderPicker()">
+              <i class="fa fa-folder-open" aria-hidden="true"></i><span class="visually-hidden">Upload folder</span>
+            </button>
+            <span class="be-toolbar-sep" aria-hidden="true"></span>
+            <button type="button" class="be-icon-btn" title="Download selected" v-if="selectedCount" @click="openDownload()">
+              <i class="fa fa-download" aria-hidden="true"></i><span class="be-icon-count">{{ selectedCount }}</span>
+              <span class="visually-hidden">Download selected</span>
+            </button>
+            <button type="button" class="be-icon-btn be-icon-btn-danger" title="Delete selected" v-if="selectedCount" @click="open('trash')">
+              <i class="fa fa-trash-alt" aria-hidden="true"></i><span class="be-icon-count">{{ selectedCount }}</span>
+              <span class="visually-hidden">Delete selected</span>
+            </button>
+            <span class="be-toolbar-sep" aria-hidden="true" v-if="selectedCount"></span>
+            <button type="button" class="be-icon-btn" title="Info" @click="open('info')">
+              <i class="fa fa-info-circle" aria-hidden="true"></i><span class="visually-hidden">Info</span>
+            </button>
+            <button type="button" class="be-icon-btn" title="Refresh" @click="refreshNow()" :disabled="view.loading">
+              <i class="fa fa-sync" :class="{ 'fa-spin': view.loading }" aria-hidden="true"></i><span class="visually-hidden">Refresh</span>
+            </button>
+            <button type="button" class="be-icon-btn" title="Settings" @click="open('settings')">
+              <i class="fa fa-cog" aria-hidden="true"></i><span class="visually-hidden">Settings</span>
+            </button>
+            <button type="button" class="be-icon-btn" title="Sign out" @click="doSignOut()">
+              <i class="fa fa-sign-out-alt" aria-hidden="true"></i><span class="visually-hidden">Sign out</span>
+            </button>
+            <span class="be-toolbar-sep" aria-hidden="true"></span>
+          </div>
+
+          <button type="button" class="be-icon-btn be-theme-toggle" :title="themeToggleTitle"
+                  :aria-pressed="isDark ? 'true' : 'false'" @click="switchTheme()">
+            <i class="fa" :class="isDark ? 'fa-sun' : 'fa-moon'" aria-hidden="true"></i>
+            <span class="visually-hidden">{{ themeToggleTitle }}</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="be-main"
+            :class="{ dragover: dragover && view.active }"
+            @dragover.prevent="dragover = true"
+            @dragleave.prevent="dragover = false"
+            @drop.prevent="onDrop">
+
+        <section v-if="view.active" class="be-surface">
+          <object-table></object-table>
+        </section>
+
+        <section v-else class="be-welcome">
+          <div class="be-welcome-icon" aria-hidden="true"><i class="fa fa-cubes"></i></div>
+          <h1 class="be-welcome-title">Welcome to Bucket Explorer</h1>
+          <p class="be-welcome-text">Choose a region, a bucket and how to sign in, and the bucket's contents appear here.</p>
+          <button type="button" class="btn btn-primary" @click="open('settings')">
+            <i class="fa fa-cog" aria-hidden="true"></i>&nbsp;Open Settings
+          </button>
+        </section>
+
+        <div class="be-drop-overlay" v-if="dragover && view.active" aria-hidden="true">
+          <div class="be-drop-card">
+            <i class="fa fa-cloud-upload-alt"></i>
+            <div>Drop to upload into <strong>{{ view.bucket }}</strong></div>
           </div>
         </div>
-      </div>
+      </main>
 
       <input ref="fileInput" type="file" multiple style="display:none;" @change="onFilePicked"/>
       <input ref="folderInput" type="file" webkitdirectory multiple style="display:none;" @change="onFolderPicked"/>

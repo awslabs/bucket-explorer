@@ -47,30 +47,30 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
           <div class="modal-header">
-            <h4 class="modal-title">Bucket Explorer: Information</h4>
-            <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')"></button>
+            <h5 class="modal-title"><i class="fa fa-info-circle be-title-icon" aria-hidden="true"></i>{{ state.view.bucket }}</h5>
+            <button type="button" class="btn-close" aria-label="Close" @click="$emit('close')"></button>
           </div>
           <div class="modal-body">
-            <ul class="nav nav-tabs">
-              <li class="nav-item"><a class="nav-link" :class="{ active: tab==='about' }" href="#" @click.prevent="tab='about'">About</a></li>
-              <li class="nav-item"><a class="nav-link" :class="{ active: tab==='cors' }" href="#" @click.prevent="tab='cors'">CORS</a></li>
-              <li class="nav-item"><a class="nav-link" :class="{ active: tab==='policy' }" href="#" @click.prevent="tab='policy'">Bucket Policy</a></li>
+            <ul class="nav nav-pills be-tabs" role="tablist">
+              <li class="nav-item" role="presentation"><a class="nav-link" :class="{ active: tab==='about' }" href="#" role="tab" @click.prevent="tab='about'">About</a></li>
+              <li class="nav-item" role="presentation"><a class="nav-link" :class="{ active: tab==='cors' }" href="#" role="tab" @click.prevent="tab='cors'">CORS</a></li>
+              <li class="nav-item" role="presentation"><a class="nav-link" :class="{ active: tab==='policy' }" href="#" role="tab" @click.prevent="tab='policy'">Bucket policy</a></li>
             </ul>
-            <div class="tab-content" style="padding-top:10px;">
+            <div class="be-tab-content">
               <div v-if="tab==='about'">
-                <p>Bucket Explorer uses the AWS SDK for JavaScript in the browser to view the contents of an S3 bucket.</p>
-                <p>To upload files, drag &amp; drop them onto the table. To delete, select rows with the checkboxes and click the trash icon.</p>
+                <p>Bucket Explorer uses the AWS SDK for JavaScript in the browser to view the contents of an S3 bucket. Everything runs in this tab; nothing is sent anywhere but S3.</p>
+                <p class="mb-0">To upload, drop files anywhere on the page or use the upload buttons in the top bar. To download or delete, tick the rows and use the buttons that appear.</p>
               </div>
               <div v-if="tab==='cors'">
-                <p>CORS configuration for {{ state.view.bucket }}<span v-if="loading"> (loading...)</span>:</p>
-                <pre>{{ corsText }}</pre>
+                <p class="be-muted">CORS configuration<span v-if="loading"> &middot; loading...</span></p>
+                <pre class="be-code">{{ corsText }}</pre>
               </div>
               <div v-if="tab==='policy'">
-                <p>Bucket policy for {{ state.view.bucket }}<span v-if="loading"> (loading...)</span>:</p>
-                <pre>{{ policyText }}</pre>
+                <p class="be-muted">Bucket policy<span v-if="loading"> &middot; loading...</span></p>
+                <pre class="be-code">{{ policyText }}</pre>
               </div>
             </div>
           </div>

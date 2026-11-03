@@ -11,7 +11,9 @@ AWS SDK bundle / OIDC client are loaded as classic globals first.
 Every asset is served from this app's own origin -- there are no CDN or other
 third-party runtime requests.
 -->
-<html lang="en">
+<!-- data-bs-theme: light is the default; app/theme.js switches it to the
+     remembered choice before the app mounts (see the toggle in the top bar). -->
+<html lang="en" data-bs-theme="light">
 
 <head>
     <title>Bucket Explorer</title>

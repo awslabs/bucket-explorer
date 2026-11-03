@@ -269,14 +269,14 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
           <div class="modal-header">
-            <h4 class="modal-title">Download from:&nbsp;{{ title }}</h4>
-            <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')" :disabled="downloading"></button>
+            <h5 class="modal-title"><i class="fa fa-download be-title-icon" aria-hidden="true"></i>Download from <span class="be-mono be-title-path">{{ title }}</span></h5>
+            <button type="button" class="btn-close" aria-label="Close" @click="$emit('close')" :disabled="downloading"></button>
           </div>
           <div class="modal-body">
-            <p v-if="preparing" class="text-muted">Preparing download list...</p>
+            <p v-if="preparing" class="be-muted"><i class="fa fa-circle-notch fa-spin" aria-hidden="true"></i>&nbsp;Preparing download list...</p>
             <div v-if="prepareError" class="alert alert-danger">
               Error: {{ prepareError.message || prepareError.code || prepareError }}
             </div>
@@ -316,7 +316,7 @@ export default {
                 {{ savedCount }} saved<span v-if="skippedCount">, {{ skippedCount }} skipped</span><span
                   v-if="failedCount">, {{ failedCount }} failed</span>.
               </div>
-              <table class="table table-bordered table-hover table-striped">
+              <table class="table table-hover align-middle be-table be-table-compact">
                 <thead>
                   <tr>
                     <th class="col-fixed">#</th><th class="col-key">Object</th>
@@ -350,7 +350,7 @@ export default {
             </button>
             <button type="button" class="btn btn-primary" @click="onDownload"
                     :disabled="preparing || downloading || completed || !rows.length">
-              <i class="fa fa-download fa-lg"></i>&nbsp;
+              <i class="fa fa-download" aria-hidden="true"></i>&nbsp;
               <span v-if="completed">Downloaded</span>
               <span v-else-if="!downloading && fsSupported && flaggedCount">Download ({{ writableCount }} of {{ rows.length }})</span>
               <span v-else-if="!downloading">Download ({{ rows.length }})</span>

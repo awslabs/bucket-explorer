@@ -121,18 +121,18 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
           <div class="modal-header">
-            <h4 class="modal-title">Upload to:&nbsp;{{ title }}</h4>
-            <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$emit('close')" :disabled="uploading"></button>
+            <h5 class="modal-title"><i class="fa fa-cloud-upload-alt be-title-icon" aria-hidden="true"></i>Upload to <span class="be-mono be-title-path">{{ title }}</span></h5>
+            <button type="button" class="btn-close" aria-label="Close" @click="$emit('close')" :disabled="uploading"></button>
           </div>
           <div class="modal-body">
-            <div v-if="sessionWarn" class="alert alert-warning" role="alert" style="margin-bottom:12px;">
-              <i class="fa fa-exclamation-triangle"></i>&nbsp;{{ sessionWarnText }}
+            <div v-if="sessionWarn" class="alert alert-warning be-alert" role="alert">
+              <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>&nbsp;{{ sessionWarnText }}
             </div>
-            <p>Please confirm that you want to upload the following files to S3.</p>
-            <table class="table table-bordered table-hover table-striped">
+            <p class="be-muted">These files will be uploaded to S3.</p>
+            <table class="table table-hover align-middle be-table be-table-compact">
               <thead>
                 <tr>
                   <th class="col-fixed">#</th><th class="col-key">Filename</th><th class="col-fixed">Type</th>
@@ -161,7 +161,7 @@ export default {
               {{ uploading ? 'Cancel' : 'Close' }}
             </button>
             <button type="button" class="btn btn-primary" @click="onUpload" :disabled="uploading || completed || !rows.length">
-              <i class="fa fa-cloud-upload-alt fa-lg"></i>&nbsp;
+              <i class="fa fa-cloud-upload-alt" aria-hidden="true"></i>&nbsp;
               <span v-if="completed">Uploaded</span>
               <span v-else-if="!uploading">Upload ({{ rows.length }})</span>
               <span v-else>Uploading...</span>
