@@ -725,10 +725,10 @@ export function key2filename(key) {
     return key.replace(/\/+$/g, '').split('/').filter(Boolean).join('_') || 'download';
 }
 
-// Browsing `photos/2026/`, `photos/2026/cat.png` becomes `cat.png`; 
-// selecting the folder `2026/` from `photos/` keeps `2026/cat.png`, 
+// Browsing `photos/2026/`, `photos/2026/cat.png` becomes `cat.png`;
+// selecting the folder `2026/` from `photos/` keeps `2026/cat.png`,
 // so structure *under* the current folder survives and two
-// selected folders will not/should not (probably) collide. 
+// selected folders will not/should not (probably) collide.
 //
 // The S3 request itself always uses the full key; only the local name changes.
 // Anything that does not start with the prefix (should not happen for a

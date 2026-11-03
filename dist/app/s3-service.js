@@ -725,11 +725,10 @@ export function key2filename(key) {
     return key.replace(/\/+$/g, '').split('/').filter(Boolean).join('_') || 'download';
 }
 
-// The part of an object key below the folder the user is looking at: that is
-// what a download writes locally. Browsing `photos/2026/`, `photos/2026/cat.png`
-// becomes `cat.png`; selecting the folder `2026/` from `photos/` keeps
-// `2026/cat.png`, so structure *under* the current folder survives and two
-// selected folders cannot collide. Flat view with no prefix: the full key.
+// Browsing `photos/2026/`, `photos/2026/cat.png` becomes `cat.png`;
+// selecting the folder `2026/` from `photos/` keeps `2026/cat.png`,
+// so structure *under* the current folder survives and two
+// selected folders will not/should not (probably) collide.
 //
 // The S3 request itself always uses the full key; only the local name changes.
 // Anything that does not start with the prefix (should not happen for a
@@ -788,7 +787,7 @@ export function keyToPathSegments(key) {
         // The browser refuses these itself: Chromium validates every name
         // against a conservative Windows-safe set on EVERY platform (verified
         // on macOS, where the OS itself would accept a colon), and answers
-        // with an opaque "TypeError: ... Name is not allowed". Refusing them
+        // with an "TypeError: ... Name is not allowed". Refusing them
         // here instead means the row says WHY, and says it in the list before
         // the user picks a folder. Backslash is in the set because it is a
         // path separator on Windows.
