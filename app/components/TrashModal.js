@@ -266,19 +266,21 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
-          <div class="modal-header">
-            <h4 class="modal-title">
-              Bucket Explorer: Delete
+          <div class="modal-header be-header-danger">
+            <h5 class="modal-title">
+              <i class="fa fa-trash-alt be-title-icon" aria-hidden="true"></i>Delete
               <span v-if="counting">objects (counting...)</span>
               <span v-else>{{ countLabel }} object(s)</span>
-            </h4>
-            <button type="button" class="btn-close btn-close-white" aria-label="Close"
+            </h5>
+            <button type="button" class="btn-close" aria-label="Close"
                     :disabled="deleting" @click="$emit('close')"></button>
           </div>
           <div class="modal-body">
-            <p v-if="error" class="text-danger">{{ error }}</p>
+            <div v-if="error" class="alert alert-danger be-alert" role="alert">
+              <i class="fa fa-exclamation-circle" aria-hidden="true"></i>&nbsp;{{ error }}
+            </div>
 
             <div v-if="counting" class="alert alert-secondary" role="status">
               <i class="fa fa-spinner fa-spin"></i>&nbsp;
@@ -315,8 +317,8 @@ export default {
               <span v-else>{{ versioningNote }}</span>
             </div>
 
-            <p>Please confirm that you want to delete the following from S3.</p>
-            <table class="table table-bordered table-hover table-striped">
+            <p class="be-muted">These rows will be deleted from S3.</p>
+            <table class="table table-hover align-middle be-table be-table-compact">
               <thead>
                 <tr>
                   <th class="col-fixed">#</th><th class="col-key">Object</th><th class="col-fixed">Folder</th>
@@ -352,7 +354,7 @@ export default {
               <i class="fa fa-stop"></i>&nbsp;Stop deleting
             </button>
             <button type="button" class="btn btn-danger" @click="onDelete" :disabled="!canDelete">
-              <i class="fa fa-trash-alt fa-lg"></i>&nbsp;
+              <i class="fa fa-trash-alt" aria-hidden="true"></i>&nbsp;
               <span v-if="deleting">Deleting...</span>
               <span v-else-if="counting">Counting...</span>
               <span v-else>Delete {{ countLabel }} object(s)</span>

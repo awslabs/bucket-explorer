@@ -92,111 +92,133 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog modal-lg">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
           <form @submit.prevent="onSubmit">
             <fieldset>
               <div class="modal-header">
-                <h4 class="modal-title">Bucket Explorer: Settings</h4>
+                <h5 class="modal-title"><i class="fa fa-cog be-title-icon" aria-hidden="true"></i>Settings</h5>
+                <button type="button" class="btn-close" aria-label="Close" @click="$emit('close')" v-if="state.view.active"></button>
               </div>
-              <div class="modal-body">
+              <div class="modal-body be-form">
 
-                    <p><b>Bucket</b>: Please indicate which region and S3 bucket you want to explore.</p>
-                    <div class="input-group bottom-marg-10">
-                      <span class="input-group-text">Region</span>
-                      <select class="form-select" v-model="settings.region">
+                <section class="be-form-section">
+                  <h6 class="be-form-heading"><i class="fa fa-database" aria-hidden="true"></i>Bucket</h6>
+                  <p class="be-form-hint">Which region and S3 bucket do you want to explore?</p>
+                  <div class="row g-3">
+                    <div class="col-md-5">
+                      <label class="form-label" for="st-region">Region</label>
+                      <select id="st-region" class="form-select" v-model="settings.region">
                         <option v-for="r in regions" :key="r[0]" :value="r[0]">{{ r[1] }}</option>
                       </select>
                     </div>
-
-                    <div class="input-group bottom-marg-10" v-if="settings.buckets.length">
-                      <span class="input-group-text">Bucket</span>
-                      <select class="form-select" v-model="settings.selected_bucket" @change="onBucketSelectChange">
+                    <div class="col-md-7" v-if="settings.buckets.length">
+                      <label class="form-label" for="st-bucket-list">Bucket</label>
+                      <select id="st-bucket-list" class="form-select" v-model="settings.selected_bucket" @change="onBucketSelectChange">
                         <option v-for="b in settings.buckets" :key="b" :value="b">{{ b }}</option>
                         <option value="">Other ...</option>
                       </select>
                     </div>
-                    <div class="input-group bottom-marg-10" v-if="showBucketInput">
-                      <span class="input-group-text">Bucket</span>
-                      <input v-model="settings.entered_bucket" type="text" class="form-control" placeholder="bucket"/>
+                    <div class="col-md-7" v-if="showBucketInput">
+                      <label class="form-label" for="st-bucket">Bucket{{ settings.buckets.length ? ' name' : '' }}</label>
+                      <input id="st-bucket" v-model="settings.entered_bucket" type="text" class="form-control" placeholder="my-bucket"/>
                     </div>
+                  </div>
+                </section>
 
-                    <p><b>Authentication</b>: Please provide any credentials needed to access the bucket.</p>
-                    <div class="input-group bottom-marg-10">
-                      <span class="input-group-text">Authentication</span>
-                      <select class="form-select" v-model="settings.auth">
-                        <option value="auth">Private Bucket (I have AWS credentials)</option>
-                        <option value="temp">Private Bucket (I have temporary AWS credentials)</option>
-                        <option value="oidc" v-if="settings.oidcEnabled">Private Bucket (Sign in with OIDC)</option>
+                <section class="be-form-section">
+                  <h6 class="be-form-heading"><i class="fa fa-key" aria-hidden="true"></i>Authentication</h6>
+                  <p class="be-form-hint">How should Bucket Explorer get credentials for the bucket?</p>
+                  <div class="row g-3">
+                    <div class="col-12">
+                      <label class="form-label" for="st-auth">Method</label>
+                      <select id="st-auth" class="form-select" v-model="settings.auth">
+                        <option value="auth">AWS access keys</option>
+                        <option value="temp">Temporary credentials (access keys + session token)</option>
+                        <option value="oidc" v-if="settings.oidcEnabled">Sign in with your identity provider (OIDC)</option>
                       </select>
                     </div>
 
-                    <div class="bottom-marg-10" v-if="settings.auth==='oidc'">
-                      <button type="button" class="btn btn-primary btn-sm" @click="signIn" :disabled="oidc.busy">
-                        <i class="fa fa-sign-in-alt"></i>
-                        <span v-if="!oidc.busy && !oidc.signedIn">Fetch credentials</span>
-                        <span v-if="oidc.busy">Signing in...</span>
-                        <span v-if="oidc.signedIn && !oidc.busy">Re-fetch credentials</span>
-                      </button>
-                      <span v-if="oidc.error" class="text-danger">&nbsp;{{ oidc.error }}</span>
-                      <span v-if="oidc.expiresAt && !oidc.error" class="text-muted">&nbsp;Expires {{ oidc.expiresAt }}</span>
+                    <div class="col-12" v-if="settings.auth==='oidc'">
+                      <div class="be-oidc-row">
+                        <button type="button" class="btn btn-primary" @click="signIn" :disabled="oidc.busy">
+                          <i class="fa fa-sign-in-alt" aria-hidden="true"></i>&nbsp;
+                          <span v-if="!oidc.busy && !oidc.signedIn">Sign in</span>
+                          <span v-if="oidc.busy">Signing in...</span>
+                          <span v-if="oidc.signedIn && !oidc.busy">Sign in again</span>
+                        </button>
+                        <span v-if="oidc.error" class="text-danger">{{ oidc.error }}</span>
+                        <span v-else-if="oidc.signedIn && oidc.expiresAt" class="be-pill be-pill-ok">
+                          <i class="fa fa-check" aria-hidden="true"></i>Signed in &middot; expires {{ oidc.expiresAt }}
+                        </span>
+                      </div>
                     </div>
 
-                    <div class="input-group bottom-marg-10"
-                         v-if="settings.auth==='oidc' && settings.roleSelection && oidc.roles.length">
-                      <span class="input-group-text">Role</span>
-                      <select class="form-select" :value="oidc.selectedArn" @change="onRoleChange($event)" :disabled="oidc.busy">
+                    <div class="col-12" v-if="settings.auth==='oidc' && settings.roleSelection && oidc.roles.length">
+                      <label class="form-label" for="st-role">Role</label>
+                      <select id="st-role" class="form-select" :value="oidc.selectedArn" @change="onRoleChange($event)" :disabled="oidc.busy">
                         <option v-for="r in oidc.roles" :key="r.arn" :value="r.arn">{{ r.role }}</option>
                       </select>
                     </div>
 
-                    <div class="input-group bottom-marg-10">
-                      <span class="input-group-text">Access Key ID</span>
-                      <input v-model="settings.cred.accessKeyId" type="text" class="form-control"
-                             :disabled="settings.auth==='oidc'" placeholder="access key id"/>
+                    <div class="col-md-6">
+                      <label class="form-label" for="st-akid">Access key ID</label>
+                      <input id="st-akid" v-model="settings.cred.accessKeyId" type="text" class="form-control be-mono"
+                             autocomplete="off" spellcheck="false"
+                             :disabled="settings.auth==='oidc'" placeholder="AKIA..."/>
                     </div>
-                    <div class="input-group bottom-marg-10">
-                      <span class="input-group-text">Secret Access Key</span>
-                      <input v-model="settings.cred.secretAccessKey" type="password" class="form-control"
+                    <div class="col-md-6">
+                      <label class="form-label" for="st-secret">Secret access key</label>
+                      <input id="st-secret" v-model="settings.cred.secretAccessKey" type="password" class="form-control be-mono"
+                             autocomplete="off"
                              :disabled="settings.auth==='oidc'" placeholder="secret access key"/>
                     </div>
-                    <div class="input-group bottom-marg-10" v-if="settings.auth==='temp' || settings.auth==='oidc'">
-                      <span class="input-group-text">Session Token</span>
-                      <input v-model="settings.cred.sessionToken" type="text" class="form-control"
+                    <div class="col-12" v-if="settings.auth==='temp' || settings.auth==='oidc'">
+                      <label class="form-label" for="st-token">Session token</label>
+                      <input id="st-token" v-model="settings.cred.sessionToken" type="text" class="form-control be-mono"
+                             autocomplete="off" spellcheck="false"
                              :disabled="settings.auth==='oidc'" placeholder="session token"/>
                     </div>
 
-                    <div class="input-group bottom-marg-10" v-if="settings.auth==='auth'">
-                      <span class="input-group-text">Multi-Factor</span>
-                      <select class="form-select" v-model="settings.mfa.use">
-                        <option value="no">No (I do not need to provide an MFA code)</option>
-                        <option value="yes">Yes (I need to provide an MFA code)</option>
+                    <div class="col-md-6" v-if="settings.auth==='auth'">
+                      <label class="form-label" for="st-mfa">Multi-factor authentication</label>
+                      <select id="st-mfa" class="form-select" v-model="settings.mfa.use">
+                        <option value="no">Not required</option>
+                        <option value="yes">I need to enter an MFA code</option>
                       </select>
                     </div>
-                    <div class="input-group bottom-marg-10" v-if="settings.auth==='auth' && settings.mfa.use==='yes'">
-                      <span class="input-group-text">MFA Code</span>
-                      <input v-model="settings.mfa.code" type="text" class="form-control" placeholder="MFA code"/>
+                    <div class="col-md-6" v-if="settings.auth==='auth' && settings.mfa.use==='yes'">
+                      <label class="form-label" for="st-mfa-code">MFA code</label>
+                      <input id="st-mfa-code" v-model="settings.mfa.code" type="text" class="form-control be-mono"
+                             inputmode="numeric" autocomplete="one-time-code" placeholder="123456"/>
                     </div>
+                  </div>
+                </section>
 
-                    <p><b>Options</b>: choose folder-by-folder or a flat view of the whole bucket.</p>
-                    <div class="input-group bottom-marg-10">
-                      <span class="input-group-text">Initial View</span>
-                      <select class="form-select" v-model="settings.delimiter">
-                        <option value="/">Folder (shows folder-by-folder)</option>
-                        <option value="">Bucket (shows entire bucket contents)</option>
+                <section class="be-form-section">
+                  <h6 class="be-form-heading"><i class="fa fa-sliders" aria-hidden="true"></i>View</h6>
+                  <p class="be-form-hint">Browse folder by folder, or list the whole bucket flat.</p>
+                  <div class="row g-3">
+                    <div class="col-md-6">
+                      <label class="form-label" for="st-view">Initial view</label>
+                      <select id="st-view" class="form-select" v-model="settings.delimiter">
+                        <option value="/">Folders (one level at a time)</option>
+                        <option value="">Flat (every object in the bucket)</option>
                       </select>
                     </div>
-                    <div class="input-group bottom-marg-10">
-                      <span class="input-group-text">Initial Prefix</span>
-                      <input v-model="settings.prefix" type="text" class="form-control" placeholder="prefix e.g. songs/"/>
+                    <div class="col-md-6">
+                      <label class="form-label" for="st-prefix">Start in prefix <span class="be-optional">optional</span></label>
+                      <input id="st-prefix" v-model="settings.prefix" type="text" class="form-control be-mono" placeholder="e.g. photos/2026/"/>
                     </div>
+                  </div>
+                </section>
 
               </div>
               <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" @click="$emit('close')" v-if="state.view.active">Cancel</button>
                 <button type="submit" class="btn btn-primary" :disabled="!canSubmit || submitting">
-                  <i class="fa fa-cloud-download-alt fa-lg"></i>&nbsp;
-                  <span v-if="!submitting">Query S3</span><span v-else>Querying...</span>
+                  <i class="fa fa-folder-open" aria-hidden="true"></i>&nbsp;
+                  <span v-if="!submitting">Open bucket</span><span v-else>Opening...</span>
                 </button>
               </div>
             </fieldset>

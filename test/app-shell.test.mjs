@@ -25,9 +25,9 @@ const { default: App } = await import(appUrl('App.js'));
 
 test.after(() => env.uninstall());
 
-// The sign-out <span ...> element, as one string, so its attributes can be checked.
+// The sign-out <button ...> element, as one string, so its attributes can be checked.
 function signOutElement() {
-    const m = App.template.match(/<span[^>]*title="Sign out"[^>]*>/);
+    const m = App.template.match(/<button[^>]*title="Sign out"[^>]*>/);
     assert.ok(m, 'the toolbar has a Sign out control');
     return m[0];
 }
@@ -44,7 +44,7 @@ test('the sign-out control is not gated on a persisted session', () => {
 test('the toolbar (and so sign-out) is shown exactly when a bucket is open', () => {
     // The enclosing toolbar is what conditions the button: no bucket, no
     // credentials applied, nothing to sign out of.
-    assert.match(App.template, /<div class="float-end" v-if="view\.active">/);
+    assert.match(App.template, /<div class="be-toolbar" v-if="view\.active">/);
 });
 
 test('doSignOut clears the session and returns the user to Settings', () => {
