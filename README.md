@@ -84,7 +84,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 157 tests with Node's built-in runner. There is no browser and
+`npm test` runs 170 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -100,6 +100,7 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
 | `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path, and local paths relative to the folder being browsed |
 | `test/app-shell.test.mjs` | the sign-out control is always reachable while a bucket is open, and clears the credentials |
+| `test/settings-modal.test.mjs` | the Settings bucket check: nothing sent for an invalid name, incomplete credentials or MFA mode; one request per region + bucket + credentials combination; late answers dropped; what each result shows |
 | `test/theme.test.mjs` | light/dark theme: light by default, the stored choice is applied, unknown stored values never reach the page, a broken `localStorage` doesn't break the theme |
 
 The three component tests run the Vue components' methods without Vue (no DOM
@@ -115,6 +116,8 @@ python3 -m http.server 8765
 ```
 
 Then, in **Settings** (it opens by itself on first load), choose the region and bucket, provide credentials (or sign in with OIDC), and click **Open bucket**.
+
+Under the bucket field, Settings tells you whether the region, bucket and credentials work together before you open it: green when the bucket answered, amber when it exists but your credentials were refused (with the reason, e.g. a mistyped secret key or a missing `s3:ListBucket`), red when it can't be reached or the name breaks S3's naming rules. "Can't reach" means the bucket doesn't exist, is in another region, or its CORS rules don't allow this site; a browser can't tell those three apart (S3 adds the CORS header a browser needs from the bucket's own configuration, and a missing bucket has none). The check is one signed request, sent when you leave the bucket field, pick a saved bucket, change the region, or finish entering credentials, never while you type the name, so a half-typed name never reaches someone else's bucket. With MFA it waits for **Open bucket**, so the code is not used up. It is advisory: only an invalid name disables **Open bucket**.
 
 ### Around the page
 
@@ -267,6 +270,8 @@ A minimal CORS configuration on the target bucket:
 ```
 
 Grant only the S3 actions you need (e.g. `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`) on that bucket to the IAM user or assumed role.
+
+The same CORS rule is what lets the Settings bucket check show green or amber: without it the check, like everything else, can only report that the bucket can't be reached.
 
 Granting `s3:GetBucketVersioning` as well is recommended but optional: the delete
 dialog uses it to tell you whether a delete is recoverable, and simply says it
