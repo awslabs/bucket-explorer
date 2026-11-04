@@ -1,21 +1,11 @@
 // Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Minimal browser OIDC client implementing Authorization Code + PKCE
-// (RFC 7636) targeted at AWS IAM Identity Center, but compatible with any
-// standards-compliant OIDC provider that supports public clients with PKCE.
-//
-// Hand-rolled rather than pulling in oidc-client-ts to keep the bundle small
-// and the dependency surface minimal. The flow: open the IdP /authorize URL
-// in a popup, wait for the popup to postMessage the auth code back to us
-// after it lands on our /callback page, exchange the code for an ID token at
-// /token using the PKCE verifier, return the parsed token to the caller.
-//
-// The corresponding popup-side code lives in callback.html.
-//
-// Browser globals used here: window, fetch, sessionStorage, crypto,
-// TextEncoder, btoa, atob. (No /* global */ directive needed -- the ESLint
-// config supplies the browser globals.)
+// Minimal browser OIDC client: Authorization Code + PKCE (RFC 7636) for any
+// provider that supports public clients. Hand-rolled to keep the bundle and
+// the dependency surface small. Flow: open /authorize in a popup, receive the
+// code when the popup lands on callback.html, exchange it at /token with the
+// PKCE verifier, return the parsed tokens.
 
 (function (global) {
     'use strict';
@@ -53,21 +43,12 @@
         return JSON.parse(b64urlDecode(parts[1]));
     }
 
-    // Open a popup window, wait until either:
-    // - it broadcasts an oidc-callback to us (success), or
-    // - we time out after several (5 in our case) minutes.
-    //
-    // Note: we deliberately do NOT poll and rely on "popup.closed". Modern IdPs (including
-    // Cognito's hosted login) set Cross-Origin-Opener-Policy: same-origin
-    // when the popup navigates to the IdP origin, which severs the opener
-    // relationship. A "famous" side-effect of that is that "popup.closed" returns true even
-    // while the popup is open, so any watchdog that treats popup.closed as
-    // "user cancelled", misbehaves and thinks popup was immmediately closed.
-    //
-    // We accept the message via two channels and use whichever arrives first:
-    //   1. BroadcastChannel('oidc-callback-<state>'). Works even when the
-    //      IdP set Cross-Origin-Opener-Policy on the popup.
-    //   2. window.postMessage from the popup's opener. Works when COOP is lax.
+    // Wait for the popup's oidc-callback message, or time out after 5 minutes.
+    // Two channels, first one wins: BroadcastChannel('oidc-callback-<state>'),
+    // which survives Cross-Origin-Opener-Policy, and window.postMessage from
+    // the opener, which does not. popup.closed is deliberately NOT polled:
+    // under COOP (Cognito's hosted login sets it) it reads true while the popup
+    // is still open, so a watchdog would report "cancelled" immediately.
     async function awaitPopupResult(popup, state) {
         if (!popup) {
             throw new Error('Popup blocked by browser. Allow popups for this site and try again.');
@@ -76,9 +57,7 @@
         return new Promise((resolve, reject) => {
             let done = false;
             let bc = null;
-            // Declared up front: finish() and the timeout reference each other,
-            // and finish() only ever runs after the assignment below.
-            let timeout = null;
+            let timeout = null; // finish() and the timeout reference each other
             function finish(fn, arg) {
                 if (done) return;
                 done = true;
@@ -95,8 +74,7 @@
                     finish(resolve, { code: data.code, state: data.state });
                 }
             };
-            // A function declaration (not an arrow) so it is hoisted above
-            // finish(), which removes this exact listener.
+            // A declaration, so it is hoisted above finish(), which removes it.
             function onMessage(e) {
                 if (e.origin !== window.location.origin) return;
                 handlePayload(e.data);
@@ -143,10 +121,8 @@
             state,
         });
         if (audience) params.set('audience', audience);
-        // Skip the hosted UI's IdP chooser and go straight to a specific
-        // upstream provider (e.g. Cognito's `identity_provider=EntraID`).
+        // Skips the hosted UI's IdP chooser (e.g. Cognito's identity_provider=EntraID).
         if (identityProvider) params.set('identity_provider', identityProvider);
-        // Any additional provider-specific authorize params.
         if (extraAuthorizeParams && typeof extraAuthorizeParams === 'object') {
             for (const [k, v] of Object.entries(extraAuthorizeParams)) {
                 if (v !== undefined && v !== null) params.set(k, String(v));

@@ -1,25 +1,16 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Generates the "vendored browser libraries" portion of THIRD-PARTY-LICENSES so
-// the notices always match what the build actually ships.
-//
-// Background: Vue, Bootstrap and Font Awesome are self-hosted -- copied out of
-// node_modules into vendor/ (committed) and shipped in dist/vendor/, referenced
-// by the import map / <link> tags in index.html. There is no CDN mode, so their
-// code is always REDISTRIBUTED and each one's full license text must travel
-// with it. This script renders Section 2 (one entry per library, license text
-// read from node_modules) and rewrites the block between the VENDORED-LIBRARY
-// markers in a target file.
-//
-// The AWS SDK notices (Section 1) are static and are NOT touched by this script.
+// Renders Section 2 of THIRD-PARTY-LICENSES (the vendored browser libraries,
+// one entry each with its license text read from node_modules) and rewrites
+// the block between the VENDORED-LIBRARY markers in a target file. Section 1
+// (the AWS SDK) is static and untouched.
 //
 // Usage:
 //   node scripts/generate-third-party-licenses.mjs                 # print block
 //   node scripts/generate-third-party-licenses.mjs --write FILE    # rewrite block in FILE
 //
-// VENDORED_LIBS lives in vendored-libs.mjs (shared with build.mjs); this module
-// imports it and re-exports it so existing importers keep working.
+// VENDORED_LIBS comes from vendored-libs.mjs and is re-exported here.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -35,8 +26,7 @@ export { VENDORED_LIBS };
 
 const LICENSE_FILENAMES = ['LICENSE', 'LICENSE.txt', 'LICENSE.md', 'license', 'LICENCE', 'LICENSE-MIT'];
 
-// Read a package's license text from node_modules so the embedded text matches
-// the installed version exactly. Returns null (and warns) when unavailable.
+// The installed package's license text; null (with a warning) when unavailable.
 function readLicenseText(npmPackage) {
     const root = path.join('node_modules', npmPackage);
     for (const name of LICENSE_FILENAMES) {
@@ -89,8 +79,7 @@ export function renderVendoredBlock(libs = VENDORED_LIBS) {
     return lines.join('\n');
 }
 
-// Replace the text between the markers in `filePath` with a freshly rendered
-// block. Leaves everything else (Section 1, header, footer) untouched.
+// Replace the block between the markers; everything else is left alone.
 export function updateFile(filePath, libs = VENDORED_LIBS) {
     const content = readFileSync(filePath, 'utf8');
     const si = content.indexOf(BEGIN_MARKER);
@@ -105,11 +94,8 @@ export function updateFile(filePath, libs = VENDORED_LIBS) {
     return next;
 }
 
-// Remove the VENDORED-LIBRARY marker lines (and normalize the blank lines they
-// leave behind). Used for the delivered dist/ file, which is not regenerated in
-// place and shouldn't carry the generator's internal anchors. The committed
-// source file keeps its markers so it can be regenerated. Only the two marker
-// lines are touched; license text is untouched.
+// Remove the two marker lines (normalising the blank lines they leave) for the
+// shipped dist/ copy. The committed source keeps them so it can be regenerated.
 export function removeMarkers(content) {
     return content
         .replace(/\n*^>>> BEGIN VENDORED-LIBRARY NOTICES.*$\n*/m, '\n\n')
@@ -121,8 +107,8 @@ export function stripMarkersInFile(filePath) {
 }
 
 // ---- CLI ------------------------------------------------------------------
-// Use fileURLToPath (not URL.pathname) so a workspace path containing spaces
-// -- which appear %20-encoded in import.meta.url -- still matches argv[1].
+// fileURLToPath, not URL.pathname: a path with spaces is %20-encoded in
+// import.meta.url and would not match argv[1].
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
     const args = process.argv.slice(2);
@@ -130,8 +116,7 @@ if (invokedDirectly) {
     const writeTarget = writeIdx !== -1 ? args[writeIdx + 1] : null;
     const strip = args.includes('--strip-markers');
     if (strip && writeTarget) {
-        // Strip-only: remove markers from an already-generated file (does not
-        // regenerate, so it won't touch node_modules or overwrite embedded text).
+        // Strip only: no regeneration, so node_modules is not needed.
         stripMarkersInFile(writeTarget);
         process.stdout.write(`Stripped vendored-library markers from ${writeTarget}\n`);
     } else if (writeTarget) {

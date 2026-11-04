@@ -1,14 +1,10 @@
 // Copyright 2018-2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Framework-agnostic S3 service layer, extracted from the original
-// explorer.js so it can be reused by the Vue 3 UI. Contains:
-//   - pure path/format helpers
-//   - the awsState wrapper (region + credentials -> per-call SDK clients)
-//   - promise-based wrappers around the S3/STS/IAM operations the UI uses
-//
-// Depends only on the global window.AwsSdk (the bundled AWS SDK v3).
-// No Vue, jQuery, or Angular present here.
+// Framework-agnostic S3 service layer: path/format helpers, the awsState
+// wrapper (region + credentials -> a fresh SDK client per call) and promise
+// wrappers around the S3/STS/IAM/Cognito calls the UI makes. Depends only on
+// the global window.AwsSdk; no Vue.
 
 const { S3, IAM, STS, LibStorage, S3Presigner, CognitoIdentity } = window.AwsSdk;
 
@@ -62,15 +58,12 @@ export function stripLeadTrailSlash(s) {
 }
 
 // ---------------------------------------------------------------------------
-// AWS state: owns region + credentials, completely new per-call clients
+// AWS state: region + credentials -> a fresh client per call
 // ---------------------------------------------------------------------------
-//
-// Anonymous / public-bucket access has been removed: every client is built
-// with real credentials (raw IAM keys, temporary session credentials, MFA
-// session credentials, or OIDC-derived credentials).
+// There is no anonymous mode: every client carries real credentials.
 
 let _region = 'us-east-1';
-let _credentials = null; // null until the user provides/obtains credentials
+let _credentials = null;
 let _systemClockOffset = 0;
 
 function buildClientConfig() {
@@ -81,20 +74,12 @@ function buildClientConfig() {
     return cfg;
 }
 
-// Every S3 client -- the session's (awsState.s3()) and the throwaway one
-// probeBucket() builds from not-yet-applied form values -- goes through here,
-// so the two can never differ in anything but region and credentials.
+// Every S3 client (the session's and probeBucket()'s throwaway one) is built
+// here, so they differ only in region and credentials.
 function makeS3Client(cfg) {
-    // The AWS SDK (>= late-2024 releases) defaults to adding CRC32
-    // request checksums (requestChecksumCalculation = WHEN_SUPPORTED).
-    // For browser multipart uploads via lib-storage this produces an
-    // "InvalidRequest: ... checksum for each part ... was missing"
-    // error from S3. Reverting to WHEN_REQUIRED disables the default
-    // per-part checksum and restores working multipart uploads.
-    // UPDATE: It seems that the CRC32 request checksums need to have
-    // header: x-amz-checksum-crc32 added to the CORS configuration of
-    // the bucket. The code will be expanded to support both; WHEN_REQUIRED
-    // and default CRC32 request checksums in the next releases
+    // Newer SDKs default to CRC32 request checksums (WHEN_SUPPORTED), which
+    // breaks browser multipart uploads unless the bucket's CORS also allows
+    // x-amz-checksum-crc32. WHEN_REQUIRED keeps uploads working.
     cfg.requestChecksumCalculation = 'WHEN_REQUIRED';
     cfg.responseChecksumValidation = 'WHEN_REQUIRED';
     return new S3.S3Client(cfg);
@@ -120,8 +105,7 @@ export const awsState = {
     },
 };
 
-// Normalize a v3 error to also carry v2-style .code / .statusCode, so callers
-// can check either shape.
+// Add v2-style .code / .statusCode to a v3 error so callers can check either.
 export function normalizeAwsError(err) {
     if (!err) return err;
     if (!err.code && err.name) err.code = err.name;
@@ -133,14 +117,13 @@ export function normalizeAwsError(err) {
 // S3 operations (promise-based)
 // ---------------------------------------------------------------------------
 
-// List one page. Returns the raw v3 response (Contents/CommonPrefixes/etc.).
+// One page of a listing; returns the raw v3 response.
 export async function listObjectsPage({ Bucket, Prefix, Delimiter, Marker }) {
     const s3 = awsState.s3();
     return s3.send(new S3.ListObjectsCommand({ Bucket, Prefix, Delimiter, Marker }));
 }
 
-// Correct clock skew by reading the Date header from a HeadBucket response.
-// Needed so pre-signed URLs are not immediately expired.
+// Read the Date header off a HeadBucket so pre-signed URLs are not born expired.
 export async function correctClockSkew(Bucket) {
     const s3 = awsState.s3();
     let dateHeader;
@@ -159,35 +142,28 @@ export async function correctClockSkew(Bucket) {
             awsState.setSystemClockOffset(new Date() - Date.parse(dateHeader));
         }
     } catch (err) {
-        // Non-fatal; presigned URLs may be slightly off if the clock is skewed.
+        // Non-fatal: a skewed clock only shortens pre-signed URLs.
         normalizeAwsError(err);
     }
 }
 
 // ---------------------------------------------------------------------------
-// Bucket check (the Settings dialog's status line under the bucket field)
+// Bucket check (the Settings dialog's line under the bucket field)
 // ---------------------------------------------------------------------------
-//
-// What a browser can and cannot learn about a bucket. S3 adds the CORS header
-// (Access-Control-Allow-Origin) from the BUCKET's own CORS configuration, and
-// the browser hides any response without it. So:
-//   - exists, right region, CORS allows this origin -> 200 or a readable 403
-//     (error code included), so "found" and "found, but refused" are certain;
-//   - does not exist                -> S3 says 404, but with no bucket there is
-//                                      no CORS config, so JS sees a TypeError;
-//   - exists, wrong region          -> 301 without the CORS header -> TypeError;
-//   - exists, no CORS for this site -> preflight refused             -> TypeError.
-// The last three are indistinguishable from JS, so the result is "unreachable",
-// never "does not exist". It is still the answer that matters: Open bucket
-// cannot work in any of the three either.
+// S3 sends the CORS header from the BUCKET's own configuration, and the
+// browser hides any response without it. So a 200 or a readable 403 proves
+// the bucket exists, while a missing bucket (404), the wrong region (301) and
+// a bucket with no CORS rule for this origin all reach JS as a bare TypeError.
+// Those three cannot be told apart: the result is "unreachable", never "does
+// not exist" -- and Open bucket would fail in all three anyway.
 
-// The general purpose bucket naming rules, checked locally (no request).
+// General purpose bucket naming rules, checked locally.
 // https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html
 const RESERVED_BUCKET_PREFIXES = ['xn--', 'sthree-', 'amzn-s3-demo-'];
 const RESERVED_BUCKET_SUFFIXES = ['-s3alias', '--ol-s3', '.mrap', '--x-s3', '--table-s3'];
 
-// Returns null for a valid name (or an empty one: nothing to say yet), else a
-// short reason that reads after "Not a valid bucket name: ".
+// null when valid (or empty), else a reason that reads after
+// "Not a valid bucket name: ".
 export function bucketNameProblem(name) {
     const n = String(name ?? '');
     if (!n) return null;
@@ -204,32 +180,23 @@ export function bucketNameProblem(name) {
     return null;
 }
 
-// Error codes a readable 403 can carry. A readable 4xx proves the bucket
-// exists: the CORS header that made it readable came from its configuration.
+// A readable 4xx proves the bucket exists: its CORS made it readable.
 const REFUSED_CODES = new Set([
     'AccessDenied', 'AllAccessDisabled', 'InvalidAccessKeyId', 'SignatureDoesNotMatch',
     'ExpiredToken', 'InvalidToken', 'TokenRefreshRequired', 'RequestTimeTooSkewed',
 ]);
 const WRONG_REGION_CODES = new Set(['PermanentRedirect', 'AuthorizationHeaderMalformed']);
 
-// Check a bucket with credentials that are NOT applied yet (the Settings form).
-// Builds a throwaway client, so awsState -- the session's region and
-// credentials -- is never touched. Sends one request, exactly the call
-// Open bucket starts with (ListObjects, the same prefix and delimiter, one key):
-// a policy that only allows a prefix answers the same here as it will there.
-// No retries, so a check costs one request and answers fast.
+// Check a bucket with the Settings form's not-yet-applied credentials, through
+// a throwaway client (awsState is never touched). One request, no retries: the
+// same ListObjects Open bucket starts with (same prefix/delimiter, one key), so
+// a prefix-scoped policy answers the same here.
 //
-// Resolves to { state, code }:
-//   ok            - the bucket answered (region and credentials are right)
-//   refused       - it exists, but the credentials were refused; `code` says why
-//   unreachable   - nothing readable came back (see the comment above)
-//   missing       - S3 said NoSuchBucket in a readable form (not reachable via
-//                   CORS today; kept so the mapping is complete)
-//   wrong-region  - S3 named a different region in a readable form (likewise)
-//   invalid-name  - S3 rejected the name
-//   error         - anything else readable; `code` is S3's
-//   cancelled     - the caller aborted (the result must be ignored)
-//   skipped       - no credentials were given: nothing is ever sent unsigned
+// Resolves to { state, code }: ok | refused (code says why) | unreachable
+// (nothing readable came back) | missing | wrong-region | invalid-name | error
+// | cancelled (ignore the result) | skipped (no credentials: nothing is sent
+// unsigned). missing and wrong-region cannot reach JS through CORS today; kept
+// so the mapping is complete.
 export async function probeBucket({ bucket, region, credentials, prefix = '', delimiter = '', signal } = {}) {
     if (!credentials || !credentials.accessKeyId || !credentials.secretAccessKey) {
         return { state: 'skipped', code: '' };
@@ -258,8 +225,7 @@ export async function probeBucket({ bucket, region, credentials, prefix = '', de
         const code = err.code || err.name || '';
         if (code === 'AbortError') return { state: 'cancelled', code: '' };
         const status = err.$metadata && err.$metadata.httpStatusCode;
-        // No HTTP status = the browser refused to show the response (CORS) or
-        // the request never completed. See the block comment above.
+        // No HTTP status: the browser hid the response (CORS) or it never completed.
         if (!status) return { state: 'unreachable', code: '' };
         if (code === 'NoSuchBucket' || status === 404) return { state: 'missing', code };
         if (WRONG_REGION_CODES.has(code) || status === 301) return { state: 'wrong-region', code };
@@ -269,40 +235,29 @@ export async function probeBucket({ bucket, region, credentials, prefix = '', de
     }
 }
 
-// Pre-signed GET lifetimes, one per path
-//
-// A pre-signed URL is a BEARER credential: anyone holding it can read the object
-// with no AWS identity until it expires.
-//
-// This lifetime limits when a request may be STARTED, not how long the response may take.
-// What fails after expiry is a NEW request -- including a browser's retry after
-// a dropped connection.
-//
-// Floor: validity is computed from the client clock plus awsState's
-// systemClockOffset, and correctClockSkew() runs once per sign-in and is
-// non-fatal on failure (offset stays 0).
-//
-// Also note these are ceilings, not guarantees: a URL signed with temporary STS
-// credentials is invalidated with those credentials expiration.
+// Pre-signed GET lifetimes, one per path. A pre-signed URL is a bearer
+// credential: anyone holding it reads the object until it expires. The
+// lifetime bounds when a request may START, not how long it may take (a
+// browser's retry after a dropped connection is a new request). Validity is
+// computed from the client clock plus systemClockOffset, so residual skew eats
+// into these windows; that is why nothing goes below 15 s. They are ceilings:
+// a URL dies with the temporary credentials that signed it.
 export const PRESIGN_TTL = Object.freeze({
-    // Click-to-open in the object table: window.open fires right after the
-    // await.
+    // Click-to-open: window.open fires right after the await.
     open: 15,
-    // Streamed download: presigned immediately before its own fetch().
+    // Streamed download: fetch()ed immediately.
     stream: 60,
-    // Native anchor download: clicked in the same tick, but the browser owns the
-    // transfer -- a queued start, or a pause, etc.. leads to expiration
+    // Native download: the browser owns the transfer and may re-issue the URL
+    // (queued start, pause/resume, retry).
     attachment: 60,
 });
 
-//
-// Used to distinguish between real permission denied and expired credentials
+// S3's wording for an expired signature, which is a 403 like a real denial.
 const EXPIRED_SIGNATURE = /Request has expired|ExpiredToken|token has expired/i;
 
-// Build a pre-signed GET URL. Pass `attachmentFilename` to have S3 return a
-// Content-Disposition: attachment header, which forces the browser to download
-// the object rather than opening it. Necessary for the cross-origin
-// native-download path, where the `download` attribute is ignored.
+// Pre-signed GET. attachmentFilename forces Content-Disposition: attachment,
+// which the cross-origin native download needs (the anchor's download
+// attribute is ignored there).
 export async function getSignedDownloadUrl(Bucket, Key, expiresIn = PRESIGN_TTL.open, { attachmentFilename } = {}) {
     const params = { Bucket, Key };
     if (attachmentFilename) {
@@ -311,33 +266,24 @@ export async function getSignedDownloadUrl(Bucket, Key, expiresIn = PRESIGN_TTL.
     return presignGet(params, expiresIn);
 }
 
-// Click-to-open (object table). The browser renders this response in a new
-// tab, so the Content-Type decides whether the content is displayed or
-// executed.
-//
-// Only types with "no script surface" are shown inline; everything else
-// triggers a download.
-// "Markup formats" are mapped to text/plain so they render as source,
-// inside "view-source" which acts like isolated sandbox
+// Click-to-open renders the response in a new tab, so the Content-Type decides
+// whether it is displayed or executed. Only types with no script surface are
+// shown inline; markup is pinned to text/plain so it renders as source;
+// everything else downloads.
 const TEXT = 'text/plain; charset=utf-8';
 export const INLINE_TYPES = Object.freeze({
-
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
     webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp',
     pdf: 'application/pdf',
-    // Text, including markup shown as source.
-    // Browsers should not convert text/plain to HTML and the charset
-    // is pinned as well.
+    // Text, including markup shown as source. The charset is pinned too.
     txt: TEXT, log: TEXT, csv: TEXT, tsv: TEXT, json: TEXT, md: TEXT,
     yaml: TEXT, yml: TEXT, toml: TEXT, ini: TEXT, conf: TEXT, cfg: TEXT,
     sh: TEXT, py: TEXT, js: TEXT, mjs: TEXT, css: TEXT, sql: TEXT,
     html: TEXT, htm: TEXT, xhtml: TEXT, svg: TEXT, xml: TEXT, pem: TEXT, crt: TEXT,
-    // Everythig else - bam!!! -> download
 });
 
-// Content type to serve or null when it must be downloaded (unknown or missing extension).
-// Case-insensitive; and MOST IMPORTANT only the LAST extension counts
-// If extensions are chained `some-file.jpg.html.png`, the file is served as image/png
+// Inline Content-Type for a key, or null to force a download. Only the LAST
+// extension counts, case-insensitively: some-file.jpg.html.png is image/png.
 export function inlineContentType(Key) {
     const name = key2filename(Key);
     const dot = name.lastIndexOf('.');
@@ -359,8 +305,7 @@ export async function getSignedOpenUrl(Bucket, Key, expiresIn = PRESIGN_TTL.open
     return presignGet(params, expiresIn);
 }
 
-// The filename= parameter is quoted; a double quote inside it could otherwise
-// break out of the parameter.
+// A double quote inside filename="..." would break out of the parameter.
 function quoteFilename(name) {
     return name.replace(/"/g, '');
 }
@@ -381,18 +326,11 @@ export async function getBucketCors(Bucket) {
     return s3.send(new S3.GetBucketCorsCommand({ Bucket }));
 }
 
-// Gets the status of the versioning on the bucket
-//
-// Returns { status, mfaDelete }:
-//   status    'Enabled' | 'Suspended' | 'Disabled' | 'Unknown'
-//             GetBucketVersioning omits Status entirely on a bucket where
-//             versioning was never turned on -> 'Disabled'.
-//   mfaDelete true | false | null (null when the status is Unknown)
-//
-// s3:GetBucketVersioning is frequently not allowed for the user, and a denied permission
-// must not block a delete the user is allowed to perform.
-// Thi s is why 'Unknown' is deliberately distinct from 'Disabled' so that we don't report
-// explicitely disabled status, where actually it could not be determined
+// Returns { status: 'Enabled' | 'Suspended' | 'Disabled' | 'Unknown', mfaDelete }.
+// A bucket where versioning was never turned on has no Status -> 'Disabled'.
+// 'Unknown' (permission denied) stays distinct from 'Disabled': a missing
+// s3:GetBucketVersioning must neither block a delete the user may perform nor
+// be reported as "versioning off".
 export async function getBucketVersioning(Bucket) {
     try {
         const data = await s3CallWithRetry(S3.GetBucketVersioningCommand, { Bucket });
@@ -407,8 +345,7 @@ export async function getBucketVersioning(Bucket) {
     }
 }
 
-// MFA: list devices then exchange for STS session credentials.
-// To be thouroughly tested
+// MFA: the user's first MFA device + the code -> STS session credentials.
 export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 3600 }) {
     const iam = awsState.iam();
     const devices = await iam.send(new IAM.ListMFADevicesCommand({}));
@@ -427,12 +364,10 @@ export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 36
     };
 }
 
-// Non-MFA STS session credentials: exchange the long-lived IAM keys currently
-// applied to awsState for temporary session credentials via GetSessionToken.
-// Persists an IAM-key login as short-lived, expiring credentials rather
-// than writing the raw long-lived IAM credentials to the session storage.
-// `durationSeconds` (from config, shared with the OIDC path) sets the lifetime;
-// when omitted, STS applies its default. GetSessionToken accepts 900-129600 s.
+// Exchange the applied long-lived IAM keys for STS session credentials, so a
+// persisted IAM-key login stores expiring credentials, never the raw keys.
+// durationSeconds comes from config (STS accepts 900-129600 s); omitted ->
+// the STS default.
 export async function getSessionToken({ durationSeconds } = {}) {
     const sts = awsState.sts();
     const out = await sts.send(new STS.GetSessionTokenCommand(
@@ -458,20 +393,13 @@ export async function assumeRoleWithWebIdentity({ roleArn, webIdentityToken, ses
     return out.Credentials;
 }
 
-// OIDC (role-selection mode): exchange an OIDC id_token for temporary
-// credentials via a Cognito Identity Pool using the enhanced (server-side)
-// flow. `customRoleArn` lets the caller pick one of the roles the user was
-// granted; Cognito validates it against the token's cognito:roles claim and
-// denies anything outside that set, so the choice is enforced server-side.
-//
-// This deliberately builds its own CognitoIdentityClient rather than going
-// through awsState:
-//   - it runs in the identity pool's region (not the S3 bucket region), and
-//   - GetId / GetCredentialsForIdentity are unauthenticated (authorized by the
-//     `Logins` token), so no static credentials are attached.
-//
-// Pass a cached `identityId` to skip the GetId round-trip when switching roles
-// within the same sign-in. Returns { identityId, credentials, expiration }.
+// Role-selection mode: id_token -> temporary credentials through a Cognito
+// Identity Pool (enhanced flow). Cognito validates customRoleArn against the
+// token's cognito:roles, so the pick is enforced server-side. Builds its own
+// client rather than using awsState: the pool lives in its own region, and
+// GetId / GetCredentialsForIdentity are authorized by the Logins token, not by
+// static credentials. A cached identityId skips GetId when switching roles.
+// Returns { identityId, credentials, expiration }.
 export async function getIdentityPoolCredentials({
     identityPoolId, region, loginProviderKey, idToken, customRoleArn, identityId,
 }) {
@@ -506,8 +434,8 @@ export async function getIdentityPoolCredentials({
     };
 }
 
-// Create a folder (zero-byte object with trailing slash). Resolves to:
-//   'created' | 'exists' | throws on error
+// A folder is a zero-byte object with a trailing slash. Resolves to
+// 'created' | 'exists'.
 export async function createFolder(Bucket, Key) {
     const s3 = awsState.s3();
     try {
@@ -526,9 +454,8 @@ export async function createFolder(Bucket, Key) {
 // Upload (multipart via lib-storage)
 // ---------------------------------------------------------------------------
 
-// Start an upload. Returns { done, abort } where `done` is the lib-storage
-// promise and `abort()` cancels it. `onProgress(loaded, total)` is called as
-// bytes flow.
+// Returns { done, abort }: the lib-storage promise and its cancel.
+// onProgress(loaded, total) fires as bytes flow.
 export function uploadFile({ Bucket, Key, Body, ContentType, onProgress }) {
     const s3 = awsState.s3();
     const upload = new LibStorage.Upload({
@@ -577,9 +504,9 @@ async function s3CallWithRetry(CommandCtor, params, maxRetries = 5) {
     return undefined;
 }
 
-// Cancellation shared by the delete and its preflight.
-// NOTE: DeleteObjects batch that is already in progress cannot be recalled,
-// meaning "no FURTHER objects are deleted", not "nothing was deleted".
+// Cancellation, shared by the delete and its preflight. A DeleteObjects batch
+// already in flight cannot be recalled: "stopped" means no FURTHER objects are
+// deleted.
 function abortError(message) {
     const err = new Error(message);
     err.name = 'AbortError';
@@ -599,14 +526,12 @@ async function deleteBatch(Bucket, keys) {
     return keys.length - errors;
 }
 
-// Stream a folder prefix: list one page (<=1000) and delete it before listing
-// the next, so we never hold more than a page of keys in memory.
-// Helps the performance
+// List one page (<=1000) and delete it before listing the next, so at most a
+// page of keys is ever in memory.
 async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal, signal) {
     let ContinuationToken;
     let deleted = 0;
     do {
-        // stops the recursion
         throwIfAborted(signal, 'Delete stopped');
 
         const data = await s3CallWithRetry(S3.ListObjectsV2Command, {
@@ -622,10 +547,9 @@ async function listAndDeletePrefix(Bucket, Prefix, onProgress, runningTotal, sig
     return deleted;
 }
 
-// Delete a list of objects/folders. `objects` is an array of { key, isFolder }.
-// `delimiter` ('/' or '') decides whether folder entries are expanded.
-// `onProgress(total)` reports cumulative deleted count.
-// Returns the total number of keys deleted.
+// objects: [{ key, isFolder }]. With a delimiter, folder keys are expanded
+// page by page; without one they are plain keys. onProgress(total) is
+// cumulative. Returns the number of keys deleted.
 export async function deleteObjects({
     Bucket, objects, delimiter, onProgress, signal,
 }) {
@@ -666,24 +590,17 @@ export async function deleteObjects({
 // ---------------------------------------------------------------------------
 // Delete preflight
 // ---------------------------------------------------------------------------
-//
-// The Trash modal can only show the rows the user selected, but one selected
-// folder can expand to many objects
-// previewDelete() goes through the same prefixes the actual delete would go through
-// and reports the true object count and total size, so the UI can disclose the blast radius
-// to the user before the user confirms.
-//
-// Only counters are accumulated, never keys. Because this could lead to browser memory exhaustion
-//
-// The count is a snapshot: objects written under a prefix after the preflight
-// are still deleted.
+// The Trash dialog only sees the selected rows, but one folder can expand to
+// many objects. previewDelete() walks the same prefixes the delete would and
+// reports the real count and size. Only counters are kept, never keys. The
+// count is a snapshot: objects written afterwards are still deleted.
 
-// Counting stops here. The full LIST pass over hundred thousands of keys costs
-// time and requests. `capped: true` means "this is a lower bound".
+// Listing hundreds of thousands of keys costs time and requests; past the cap
+// the count is a lower bound (capped: true).
 export const DELETE_PREVIEW_CAP = 10000;
 
-// Overlapping selections -- a folder plus something already inside it -- would
-// be counted twice, so keep only the outermost prefixes and drop any row it is already covered
+// A folder plus a row already inside it would be counted twice: keep only the
+// outermost prefixes.
 export function dedupeDeleteSelection(objects, delimiter) {
     const rows = (objects || []).filter((o) => o && typeof o.key === 'string' && o.key !== '');
     const prefixes = delimiter ? rows.filter((o) => isfolder(o.key)).map((o) => o.key) : [];
@@ -699,15 +616,11 @@ export function dedupeDeleteSelection(objects, delimiter) {
     return out;
 }
 
-// Count what a delete of would really remove.
-//   objects   -- [{ key, isFolder, size }] as handed to deleteObjects
-//   delimiter -- '/' or ''; mirrors deleteObjects' own expansion condition, so
-//                in flat mode a folder key counts as the single object it is
-//   onProgress({ count, bytes, capped }) -- called per listed page
-//   signal    -- AbortSignal; rejects with an AbortError between pages
-// Returns { rows, count, bytes, capped, rowCount } where each row is
-// { key, isFolder, expanded, count, bytes, counted }; `counted: false` marks a
-// prefix left untraversed because the cap was already reached.
+// Count what deleteObjects would remove. delimiter mirrors deleteObjects: in
+// flat mode a folder key is one object. onProgress({ count, bytes, capped })
+// fires per listed page; signal aborts between pages. Returns { rows, count,
+// bytes, capped, rowCount }; a row with counted: false was left untraversed
+// because the cap was already reached.
 export async function previewDelete({
     Bucket, objects, delimiter, onProgress, signal, cap = DELETE_PREVIEW_CAP,
 } = {}) {
@@ -773,25 +686,17 @@ export async function previewDelete({
 }
 
 // ---------------------------------------------------------------------------
-// Download selected objects or folders
-//   - Chromium based browsers (Chrome,Edge,Opera) use File System Access API
-//     This streasm each object straight to a user-chosen directory with progress.
-//     It works even for 30GB files - tested.
-//   - Other browsers (Firefox/Safari): native browser download per object via
-//     a pre-signed attachment URL.
-//     Works for huge files as well (tested with 30GB), but progress shows in
-//     the browser's own download UI, not in app itself.
+// Download: Chromium streams each object to a user-chosen folder (File System
+// Access API, in-app progress); other browsers get a native download per
+// object through a pre-signed attachment URL. Both handle 30 GB files.
 // ---------------------------------------------------------------------------
 
-// Return True when the writable File System Access API is available (Chromium).
-// Used to determine between the native download mechanism or streamed download with custom progress bar.
+// True when the writable File System Access API exists (Chromium).
 export function downloadSupportsFileSystem() {
     return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
 }
 
-// Recursively lists every object under a selected prefix (no delimiter)
-// It skips zero-byte folder keys (those ending in '/').
-// Returns [{ key, size }], paginating with retry.
+// Every object under a prefix, folder placeholders skipped. Returns [{ key, size }].
 export async function listAllUnderPrefix(Bucket, Prefix) {
     const out = [];
     let ContinuationToken;
@@ -808,9 +713,8 @@ export async function listAllUnderPrefix(Bucket, Prefix) {
     return out;
 }
 
-// Flatmap that sh*t - Kidding :)
-// Expand a selection of { key, isFolder, size } rows into a flat and deduplicated
-// list of objects { key, size }.
+// Flatten [{ key, isFolder, size }] into a deduplicated [{ key, size }],
+// folders recursed.
 export async function expandSelectionToObjects({ Bucket, objects }) {
     const result = [];
     const seen = new Set();
@@ -830,20 +734,16 @@ export async function expandSelectionToObjects({ Bucket, objects }) {
     return result;
 }
 
-// Produce safe filename for the native-download
-// path (folder/sub/file.txt -> folder_sub_file.txt).
+// One filename for the native download: folder/sub/file.txt -> folder_sub_file.txt.
 export function key2filename(key) {
     return key.replace(/\/+$/g, '').split('/').filter(Boolean).join('_') || 'download';
 }
 
-// Browsing `photos/2026/`, `photos/2026/cat.png` becomes `cat.png`;
-// selecting the folder `2026/` from `photos/` keeps `2026/cat.png`,
-// so structure *under* the current folder survives and two
-// selected folders will not/should not (probably) collide.
-//
-// The S3 request itself always uses the full key; only the local name changes.
-// Anything that does not start with the prefix (should not happen for a
-// selection made in that view) keeps its full key rather than being guessed.
+// The part of a key below the folder being browsed -- what the download writes
+// locally. In photos/2026/, photos/2026/cat.png becomes cat.png; a selected
+// sub-folder keeps trip/day1.jpg, so two selected folders cannot collide. The
+// S3 request always uses the full key. A key outside the prefix (should not
+// happen) keeps its full key rather than being guessed.
 export function relativeKey(key, prefix) {
     const k = String(key);
     const p = String(prefix || '');
@@ -852,29 +752,21 @@ export function relativeKey(key, prefix) {
     return rest || k; // the key *is* the prefix (a placeholder): nothing to strip to
 }
 
-// Object keys as local paths (the streaming/File System Access download path)
-//
-// On the FSA path the user grants read/write on ONE directory and the object
-// keys then steer every path created under it -- and anyone with PutObject
-// chooses the keys. The folder structure *below the folder being browsed* is
-// retained on purpose (feature); the part above it is stripped first, see
-// relativeKey(). Every check below runs on that relative path, which is the
-// path that actually gets written.
-//
-//   - keyToPathSegments() validates the whole key before anything is created;
-//   - hidden entries (any dot-segment: .git/hooks/x, .vscode/tasks.json) are
-//     skipped unless the user opts in. A new file in an existing hidden
-//     directory is the code-execution vector, and it pre-exists nowhere;
-//   - existing files are skipped unless the user opts in. createWritable()
-//     swaps the target in atomically on close(): an aborted transfer never
-//     truncates anything, a completed one replaces the file.
+// Object keys as local paths (File System Access download). The user grants
+// write access to ONE folder, and the keys -- chosen by whoever can PutObject
+// -- steer every path under it. Structure below the browsed folder is kept
+// (relativeKey() strips the rest) and every check runs on that relative path.
+// Unsafe names are refused before anything is created; hidden entries (any
+// dot-segment) and existing files are skipped unless the user opts in -- a new
+// file in an existing hidden folder is the code-execution vector.
+// createWritable() swaps the file in on close(), so an aborted transfer never
+// truncates anything.
 
 // Windows reserved device names, with or without an extension (CON, com1.txt).
 // https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-// Windows, macOS and Linux all cap a single file or folder name at 255 bytes.
-// We check it ourselves so an over-long name is reported as "segment longer
-// than 255 bytes" on its row, instead letting browser throwing its own error.
+// Every OS caps a name at 255 bytes; checked here so the row can say so
+// instead of surfacing the browser's own error.
 const MAX_SEGMENT_BYTES = 255;
 const segmentBytes = new TextEncoder();
 
@@ -884,28 +776,22 @@ function codedError(code, message) {
     return err;
 }
 
-// Split an object key into the folder + file names to create on disk
-// ('a/b/c.txt' -> ['a', 'b', 'c.txt']), or throw code 'UnsafeKey'.
-// Empty segments collapse ('a//b' -> 'a/b'), as the download always did.
-// Nothing else is changed: a name we cannot write safely is refused, never
-// silently renamed into something the user did not ask for.
+// 'a/b/c.txt' -> ['a', 'b', 'c.txt'], or throw code 'UnsafeKey'. Empty
+// segments collapse; nothing else is changed -- a name we cannot write safely
+// is refused, never renamed into something the user did not ask for.
 export function keyToPathSegments(key) {
     const parts = String(key).split('/').filter(Boolean);
     const unsafe = (why) => codedError('UnsafeKey', `${key}: ${why}`);
     if (!parts.length) throw unsafe('no filename');
     for (const p of parts) {
         if (p === '.' || p === '..') throw unsafe('relative path segment');
-        // The browser refuses these itself: Chromium validates every name
-        // against a conservative Windows-safe set on EVERY platform (verified
-        // on macOS, where the OS itself would accept a colon), and answers
-        // with an "TypeError: ... Name is not allowed". Refusing them
-        // here instead means the row says WHY, and says it in the list before
-        // the user picks a folder. Backslash is in the set because it is a
-        // path separator on Windows.
+        // Chromium validates names against a Windows-safe set on every OS (a
+        // colon fails on macOS too) and answers with an opaque TypeError;
+        // refusing here lets the row say why, before a folder is picked.
+        // Backslash: a path separator on Windows.
         // eslint-disable-next-line no-control-regex
         if (/[\\<>:"|?*\x00-\x1f\x7f]/.test(p)) throw unsafe('character the file system does not allow');
-        // Windows strips a trailing dot or space when creating the file, so
-        // "package.json." would silently write package.json
+        // Windows strips a trailing dot or space: "package.json." would write package.json.
         if (/[. ]$/.test(p)) throw unsafe('trailing dot or space');
         if (WINDOWS_RESERVED.test(p)) throw unsafe('reserved device name');
         if (segmentBytes.encode(p).length > MAX_SEGMENT_BYTES) throw unsafe('segment longer than 255 bytes');
@@ -913,27 +799,16 @@ export function keyToPathSegments(key) {
     return parts;
 }
 
-// Does this path contain a hidden file or folder? Any name starting with a dot
-// counts, at any depth: '.env' is hidden, and so is 'proj/.git/hooks/pre-push'
-// because of the '.git' in the middle.
+// Any dot-segment at any depth: '.env', and 'proj/.git/hooks/pre-push'.
 export function isHiddenPath(segments) {
     return segments.some((s) => s.startsWith('.'));
 }
 
-// Can this key be requested from a browser at all?
-//
-// A pre-signed URL signs the path it was built with, but browsers resolve '.'
-// and '..' segments away before sending the request (the URL spec says they
-// must, and percent-encoding them does not help - %2E%2E counts as a dot
-// segment too). S3 then verifies the signature against the path that actually
-// arrived, finds a different one, and answers 403 SignatureDoesNotMatch -- a
-// raw XML page that also prints the caller's own signing details.
-//
-// So a key with a dot segment is unreachable from any browser, on every path
-// we have: window.open, fetch and the download anchor alike. Nothing we can do
-// about it, but we can say so plainly instead of sending the user to that
-// error page. (Verified: the same URL that fails in a browser succeeds with
-// `curl --path-as-is`, which does not normalize.)
+// Browsers resolve '.' and '..' segments away before sending (%2E%2E too), so
+// the path S3 sees differs from the signed one and it answers 403
+// SignatureDoesNotMatch -- a raw XML page. Such a key is unreachable from
+// window.open, fetch and the download anchor alike; say so instead of sending
+// the user there. (The same URL works with `curl --path-as-is`.)
 export function keyRequestableInBrowser(Key) {
     return !String(Key).split('/').some((s) => s === '.' || s === '..');
 }
@@ -943,10 +818,9 @@ function throwIfNotRequestable(Key) {
     throw codedError('UnrequestableKey', `${Key}: a browser cannot request this name (it contains "." or "..")`);
 }
 
-// Would this key be skipped? Answers from the key alone, so the download list
-// can flag rows up front - before the user has picked a folder. Returns null
-// when the file will be saved, or the reason it won't ('UnsafeKey', 'Hidden').
-// "Already exists" is not here: that one needs the chosen folder to look in.
+// From the key alone, so the list can flag rows before a folder is picked:
+// null when it will be saved, else 'UnsafeKey' | 'Hidden'. 'Exists' needs the
+// folder to look in.
 export function classifyDownloadKey(key, { includeHidden = false } = {}) {
     let parts;
     try {
@@ -958,17 +832,11 @@ export function classifyDownloadKey(key, { includeHidden = false } = {}) {
     return null;
 }
 
-// Get ready to save one object: create the folders from its key inside the
-// folder the user picked, and open the file for writing. When saving the file
-// would be a "bad idea", nothing is written and the error says why (err.code):
-//   'UnsafeKey' - the name is not safe to write; we never touched the disk
-//   'Hidden'    - a hidden file or folder, and includeHidden was not set
-//   'Exists'    - the file is already there, and replaceExisting was not set
-
-// If a name is taken by the wrong kind of thing (a folder where the file goes,
-// or a file where a folder goes), the browser's own TypeMismatchError comes
-// back. Either way the object is skipped and the local file is left alone.
-
+// Create the key's folders inside the picked directory and open the file for
+// writing. Throws with err.code before touching the disk: 'UnsafeKey' (never
+// written), 'Hidden' (unless includeHidden), 'Exists' (unless replaceExisting).
+// A name taken by the wrong kind of entry surfaces as the browser's
+// TypeMismatchError; the local file is left alone either way.
 export async function openWritableForKey(dirHandle, key, { replaceExisting = false, includeHidden = false } = {}) {
     const parts = keyToPathSegments(key);
     if (!includeHidden && isHiddenPath(parts)) throw codedError('Hidden', `${key}: hidden file or folder`);
@@ -990,11 +858,9 @@ export async function openWritableForKey(dirHandle, key, { replaceExisting = fal
     return fileHandle.createWritable();
 }
 
-// Safety net for names our own check let through. The browser answers a name
-// it will not accept with a bare TypeError, which would reach the user as
-// "Failed: TypeError"; turn it into the same refusal the validation produces.
-// Deliberately narrow: TypeError also means "failed to fetch" elsewhere in the
-// download, and that must stay distinguishable from a bad name.
+// The browser refuses a name our check let through with a bare TypeError; map
+// it to the same UnsafeKey refusal. Narrow on purpose: TypeError also means
+// "failed to fetch" elsewhere in the download.
 function nameRejected(key) {
     return codedError('UnsafeKey', `${key}: the browser will not accept this name`);
 }
@@ -1008,25 +874,22 @@ async function nameCheck(key, call) {
     }
 }
 
-// Stream an object from S3 into a provided WritableStream (e.g. a File System
-// Access API writable), reporting progress via onProgress(loaded, total).
-// pipeTo honors backpressure, so nothing will be buffered in memory.
-// Giving potentially ability to have "unlimited" object size.
-// `signal` (AbortSignal) cancels the transfer.
+// Stream an object into a WritableStream with onProgress(loaded, total).
+// pipeTo honours backpressure, so nothing is buffered and the object size is
+// unbounded. signal cancels the transfer.
 export async function streamObjectToWritable({
     Bucket, Key, size, writable, onProgress, signal, expiresIn = PRESIGN_TTL.stream,
 }) {
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn);
     const resp = await fetch(url, { signal });
     if (!resp.ok) {
-        // A 403 here is ambiguous: a real permission denial or expiration?
-        // S3 says which in the response body, so read it and label the expired case.
+        // A 403 is either a real denial or an expired signature; S3's body says which.
         let detail = '';
         if (typeof resp.text === 'function') {
             try {
                 detail = (await resp.text()).slice(0, 500);
             } catch {
-                detail = ''; // body already consumed or unreadable; fall back to the status
+                detail = ''; // unreadable body: fall back to the status
             }
         }
         const expired = resp.status === 403 && EXPIRED_SIGNATURE.test(detail);
@@ -1050,7 +913,7 @@ export async function streamObjectToWritable({
         await resp.body.pipeThrough(meter).pipeTo(writable, { signal });
         return;
     }
-    // Edge case: if no readable body stream write it at once.
+    // No streaming body: write it in one go.
     const writer = writable.getWriter();
     const buf = new Uint8Array(await resp.arrayBuffer());
     await writer.write(buf);
@@ -1058,17 +921,12 @@ export async function streamObjectToWritable({
     if (onProgress) onProgress(buf.length, buf.length || total);
 }
 
-// Trigger a browser-native download of an object via a pre-signed URL with a
-// forced attachment disposition.
-// We are using this where File System Access API isn't provided/supported.
-// The browser handles the transfer (and its progress) - normal behavior.
-// Note: once the link is clicked the browser owns the transfer, so an expired
-// link here shows as a browser download error the app never sees
-// `localKey` is the name the file gets on the user's disk (see relativeKey);
-// it defaults to the full key. The request always fetches `Key`.
+// Browser-native download through a pre-signed attachment URL, for browsers
+// without the File System Access API. Once the anchor is clicked the browser
+// owns the transfer, so an expired link or an unrequestable key would land on
+// an S3 error page the app never sees -- hence the up-front refusal. localKey
+// names the file on disk (see relativeKey); the request always fetches Key.
 export async function nativeDownloadObject(Bucket, Key, { expiresIn = PRESIGN_TTL.attachment, localKey = Key } = {}) {
-    // The browser owns this transfer once the anchor is clicked, so a failure
-    // lands on an S3 error page the app never sees. Refuse up front.
     throwIfNotRequestable(Key);
     const filename = key2filename(localKey);
     const url = await getSignedDownloadUrl(Bucket, Key, expiresIn, { attachmentFilename: filename });

@@ -1,16 +1,12 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Native helpers replacing the legacy Moment.js dependency.
-// Uses the built-in Date and Intl.RelativeTimeFormat APIs -- no library.
+// Date helpers on the built-in Date and Intl.RelativeTimeFormat; no library.
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
-// Turns a date into human-friendly relative text using the biggest unit that
-// fits, e.g. "3 days ago" instead of "72 hours ago". The units below are
-// checked largest-first, and the first one the elapsed time reaches is used.
-// Dates in the future are treated as "now" so we never show eg. "in 2 hours"
-// (this should match how the old Moment.js code behaved).
+// Relative text in the largest unit that fits ("3 days ago", not "72 hours
+// ago"). Future dates read as "now", never "in 2 hours".
 const UNITS = [
     ['year', 60 * 60 * 24 * 365],
     ['month', 60 * 60 * 24 * 30],

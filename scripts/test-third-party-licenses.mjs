@@ -1,23 +1,12 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Self-checking tests for scripts/generate-third-party-licenses.mjs.
-//
-// The project has no test framework by convention, so this mirrors
-// scripts/smoke-test.mjs: a plain Node script that asserts behavior and exits
-// non-zero on any failure. Run manually:
-//
-//   node scripts/test-third-party-licenses.mjs
-//
-// Requires `npm install`: the generator embeds each vendored library's license
-// text read from node_modules, so without the packages installed the render
-// contains the NOT-FOUND guardrail instead and check 2 would fail. That is
-// intentional -- a notices file that can only be regenerated with dependencies
-// present is the same constraint the build has.
-//
-// It only writes to the OS temp dir; it never mutates repo files. It imports
-// the generator's exported functions directly (importing does not trigger the
-// generator's CLI, which is guarded to run only when invoked directly).
+// Self-checking tests for scripts/generate-third-party-licenses.mjs: a plain
+// Node script, like smoke-test.mjs, that exits non-zero on any failure
+// (`npm run test:licenses`). Needs `npm install`, since the generator reads
+// each library's license text from node_modules. Writes only to the OS temp
+// dir; imports the generator's functions directly (its CLI only runs when
+// invoked as the main module).
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -63,8 +52,7 @@ check(
 );
 check('no license text is missing (run npm install if this fails)', !block.includes('LICENSE TEXT NOT FOUND'));
 check('Font Awesome font/icon licenses are called out', block.includes('SIL OFL') && block.includes('CC BY'));
-// No library is referenced over the network any more, so nothing in the notices
-// should point at a CDN.
+// Nothing is loaded over the network, so nothing may point at a CDN.
 check('no CDN references in the notices', !/cdnjs|jsdelivr|unpkg/i.test(block));
 
 // 2. Regression: the committed THIRD-PARTY-LICENSES matches generator output.

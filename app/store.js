@@ -1,9 +1,8 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Reactive application store. Replaces the AngularJS SharedService + the
-// cross-controller $broadcast wiring with a single Vue reactive object and
-// plain methods. Components import this module and read/mutate `state`.
+// Reactive application store: one Vue reactive `state` object plus the actions
+// that mutate it. Components import this module directly.
 
 import { reactive } from 'vue';
 import {
@@ -32,24 +31,20 @@ export const state = reactive({
         cred: { accessKeyId: '', secretAccessKey: '', sessionToken: '' },
         mfa: { use: 'no', code: '' },
         oidcEnabled: false,
-        // True when config.json enables the "role-selection" flow (Cognito
-        // Identity Pool + CustomRoleArn role picker). Default false -> the
-        // single-role AssumeRoleWithWebIdentity path is used unchanged.
+        // config.json "role-selection": Cognito Identity Pool + role picker
+        // instead of the single-role AssumeRoleWithWebIdentity path.
         roleSelection: false,
     },
 
-    // OIDC sign-in transient state. `roles`/`selectedArn` are only populated in
-    // role-selection mode: roles is [{ role, arn }] from the token's `roles`
-    // claim (drives the picker); selectedArn is the role the app is using.
+    // OIDC sign-in transient state. roles ([{ role, arn }] from the token's
+    // `roles` claim) and selectedArn are only set in role-selection mode.
     oidc: { busy: false, signedIn: false, error: null, expiresAt: null, roles: [], selectedArn: null },
 
-    // True when a session is present in session storage. Informational only:
-    // the "sign out" button does NOT depend on it, because the applied
-    // credentials live in memory for the life of the page either way.
+    // Informational only: sign-out does not depend on it, because the applied
+    // credentials live in memory either way.
     sessionPersisted: false,
 
-    // Active session's credential expiry is driving the timer and
-    // pre-upload warning; it is "null" when the session has no expiry
+    // Drives the countdown and the pre-upload warning; null = no expiry.
     sessionExpiresAt: null,
     clock: Date.now(),
 
@@ -71,13 +66,11 @@ export const state = reactive({
     // Files staged for upload (raw File objects, possibly with .fullPath).
     upload: { files: [] },
 
-    // Objects/folders selected for download (rows captured when the
-    // Download modal is opened): array of { key, isFolder, size }.
+    // Rows selected for download, captured when the dialog opens: [{ key, isFolder, size }].
     download: { objects: [] },
 });
 
-// Set 1s interval so the session countdown (timer, pre-upload warning)
-// stays live. Browser-only.
+// Drives the session countdown. Browser-only.
 if (typeof window !== 'undefined') {
     setInterval(() => { state.clock = Date.now(); }, 1000);
 }
@@ -88,20 +81,19 @@ if (typeof window !== 'undefined') {
 
 const SESSION_KEY = 'bucket-explorer.session';
 let _persistSession = false;
-// The credentials actually applied to the SDK. For MFA these are STS session
-// credentials, distinct from the raw keys typed into the form.
-// We persist ephemeral keys, never the raw long-lived keys.
+// The credentials applied to the SDK: for MFA the STS session credentials, not
+// the raw keys typed into the form. Only ephemeral credentials are persisted.
 let _activeCredentials = null;
 let _activeExpiresAt = null;
 let _activeOidc = false;
 
-// Role-selection (multi-role) mode state.
-let _roleSelection = false; // mirrors state.settings.roleSelection
-let _oidcConfigValid = true; // false when config.json fails fail-fast checks
-let _oidcConfigError = null; // the clean config error message to surface
-// Kept in memory only for the current page load -- never written to storage:
-let _oidcIdToken = null; // the OIDC id_token, reused to switch roles
-let _oidcIdentityId = null; // cached Cognito IdentityId, reused across switches
+// Role-selection (multi-role) mode.
+let _roleSelection = false;
+let _oidcConfigValid = true;
+let _oidcConfigError = null;
+// In memory for this page load only, never written to storage.
+let _oidcIdToken = null; // reused to switch roles
+let _oidcIdentityId = null; // cached Cognito IdentityId
 
 // ---------------------------------------------------------------------------
 // OIDC config + sign-in
@@ -119,10 +111,7 @@ export async function loadOidcConfig() {
         _roleSelection = cfg['role-selection'] === true;
         state.settings.roleSelection = _roleSelection;
 
-        // Fail fast: surface a clean config error now (visible in the OIDC
-        // section of Settings) rather than a cryptic failure at sign-in.
-        // role-selection on  -> identity pool fields are required.
-        // role-selection off -> aws.roleArn is required (same logic).
+        // Fail fast with a clear config error in Settings, not a cryptic one at sign-in.
         const aws = cfg.aws || {};
         _oidcConfigValid = true;
         _oidcConfigError = null;
@@ -145,14 +134,13 @@ export async function loadOidcConfig() {
             state.settings.region = cfg.aws.region;
         }
     } catch {
-        // No config.json -> OIDC option stays hidden, app works as before.
+        // No config.json: the OIDC option stays hidden.
     }
 }
 
-// Parse the custom `roles` claim used by role-selection mode. The pre-token
-// Lambda emits it as a JSON string: [{ "role": "<label>", "arn": "<roleArn>" }].
-// Returns a normalized [{ role, arn }] array; tolerant of an already-parsed
-// array and of malformed input (returns []).
+// The pre-token Lambda emits `roles` as a JSON string
+// [{ "role": "<label>", "arn": "<roleArn>" }]. Returns [{ role, arn }];
+// tolerates an already-parsed array; [] on malformed input.
 function parseRolesClaim(claims) {
     const raw = claims && claims.roles;
     if (!raw) return [];
@@ -166,9 +154,8 @@ function parseRolesClaim(claims) {
         .map((r) => ({ role: r.role || r.arn, arn: r.arn }));
 }
 
-// Exchange the in-memory id_token for temporary credentials for `arn` via the
-// Cognito Identity Pool (enhanced flow). Caches the IdentityId so subsequent
-// role switches skip GetId. Writes the creds + expiry into state.
+// id_token -> credentials for `arn` via the Identity Pool; caches the
+// IdentityId so later switches skip GetId. Writes creds + expiry into state.
 async function fetchRoleCredentials(arn) {
     const cfg = state.oidcConfig;
     const res = await getIdentityPoolCredentials({
@@ -195,7 +182,6 @@ export async function signInWithOidc() {
         return;
     }
     if (!_oidcConfigValid) {
-        // Fail fast: don't start the flow with an invalid config.
         state.oidc = { busy: false, signedIn: false, error: _oidcConfigError, expiresAt: null, roles: [], selectedArn: null };
         return;
     }
@@ -209,14 +195,12 @@ export async function signInWithOidc() {
             clientId: cfg.idp.clientId,
             redirectUri,
             scope: cfg.idp.scope || 'openid',
-            // Optional: skip the hosted UI IdP chooser (e.g. "EntraID").
-            identityProvider: cfg.idp.identityProvider,
+            identityProvider: cfg.idp.identityProvider, // optional: skips the hosted UI's IdP chooser
         });
 
         if (_roleSelection) {
-            // Role-selection mode: keep the token + identity in memory so the
-            // user can switch roles without re-authenticating, expose the
-            // granted roles for the picker, and fetch creds for the default.
+            // Keep the token in memory so roles can be switched without
+            // re-authenticating; fetch credentials for the default role.
             _oidcIdToken = tokens.idToken.raw;
             _oidcIdentityId = null;
             const claims = tokens.idToken.claims || {};
@@ -234,7 +218,7 @@ export async function signInWithOidc() {
             }
             state.oidc.busy = false;
         } else {
-            // Default single-role path: unchanged AssumeRoleWithWebIdentity.
+            // Single-role path.
             const creds = await assumeRoleWithWebIdentity({
                 roleArn: cfg.aws.roleArn,
                 webIdentityToken: tokens.idToken.raw,
@@ -257,10 +241,9 @@ export async function signInWithOidc() {
     }
 }
 
-// Role-selection mode: switch to a different granted role. Re-vends creds for
-// `arn` (validated server-side against cognito:roles) reusing the cached
-// id_token + IdentityId -- no re-login. If a bucket is already open, re-applies
-// the new creds and refreshes the view; otherwise the next "Query S3" uses them.
+// Switch to another granted role (Cognito validates it against cognito:roles)
+// reusing the cached id_token, no re-login. With a bucket open the view is
+// re-credentialed and refreshed; otherwise the next Open bucket uses them.
 export async function selectRole(arn) {
     if (!_roleSelection || !arn) return;
     if (arn === state.oidc.selectedArn && state.settings.cred.sessionToken && !state.view.error) {
@@ -296,7 +279,7 @@ export async function selectRole(arn) {
 }
 
 // ---------------------------------------------------------------------------
-// Apply settings (the "Query S3" action) and sign out
+// Apply settings (the Open bucket action) and sign out
 // ---------------------------------------------------------------------------
 
 let _skewCorrected = false;
@@ -312,10 +295,8 @@ export async function applySettings() {
     s.selected_bucket = s.bucket;
     s.entered_bucket = '';
 
-    // Credentials: OIDC and temp both produce session-token creds; MFA
-    // exchanges raw keys for a session token. There is no anonymous path.
-    // durationSeconds (from config.json, shared with the OIDC path) sets the
-    // MFA/IAM STS session lifetime; undefined -> STS default.
+    // config.json's durationSeconds (shared with OIDC) sets the MFA/IAM STS
+    // session lifetime; undefined -> the STS default.
     const cfgDuration = (state.oidcConfig && state.oidcConfig.aws)
         ? state.oidcConfig.aws.durationSeconds
         : undefined;
@@ -328,8 +309,7 @@ export async function applySettings() {
             secretAccessKey: mfa.secretAccessKey,
             sessionToken: mfa.sessionToken,
         };
-        // Capture the STS expiry so a persisted MFA session is subject to the
-        // same client-side expiry as OIDC sessions.
+        // So a persisted MFA session expires client-side like an OIDC one.
         if (mfa.expiration) {
             expiresAt = new Date(mfa.expiration).toISOString();
         }
@@ -339,14 +319,11 @@ export async function applySettings() {
             secretAccessKey: s.cred.secretAccessKey,
             ...(s.cred.sessionToken ? { sessionToken: s.cred.sessionToken } : {}),
         };
-        // IAM-key login (auth mode, no MFA, no session token): when session
-        // persistence is enabled, exchange the long-lived keys for temporary
-        // STS credentials via GetSessionToken.
-        // The exchange is controlled by persist-session setting; with it set to false,
-        // the raw keys are used directly.
+        // Raw IAM keys with persistence on: exchange them for STS session
+        // credentials, so only expiring credentials ever reach storage. With
+        // persistence off the raw keys are used directly.
         if (_persistSession && s.auth === 'auth' && s.mfa.use !== 'yes' && !credentials.sessionToken) {
-            // Apply the raw keys first so the GetSessionToken call is signed.
-            awsState.update({ region: s.region, credentials });
+            awsState.update({ region: s.region, credentials }); // GetSessionToken is signed with the raw keys
             try {
                 const sess = await getSessionToken({ durationSeconds: cfgDuration });
                 credentials = {
@@ -358,17 +335,15 @@ export async function applySettings() {
                     expiresAt = new Date(sess.expiration).toISOString();
                 }
             } catch {
-                // GetSessionToken unavailable/denied -> keep the raw keys for
-                // the live session. They carry no session token, so saveSession
-                // will not persist them.
+                // GetSessionToken denied: keep the raw keys for the live
+                // session. Without a session token, saveSession() will not
+                // persist them.
             }
         }
     }
 
     awsState.update({ region: s.region, credentials });
 
-    // Remember the applied credentials for session persistence (these are the
-    // STS session creds for MFA, not the raw form keys).
     _activeCredentials = credentials;
     _activeExpiresAt = expiresAt;
     _activeOidc = state.oidc.signedIn;
@@ -409,10 +384,9 @@ export function signOut() {
 // Session persistence helpers
 // ---------------------------------------------------------------------------
 
-// Persist the active session to sessionStorage so a reload does not require
-// re-authentication.
-// - Only kicks in when "persist-session" is set to "true" in app config,
-// - Only temporary (session-token) credentials -- raw long-lived IAM keys are never written to storage.
+// Persist the active session so a reload skips re-authentication. Only with
+// "persist-session" on, and only session-token credentials: raw long-lived
+// IAM keys are never written to storage.
 function saveSession() {
     if (!_persistSession) { state.sessionPersisted = false; return; }
     if (!_activeCredentials || !_activeCredentials.sessionToken || !state.settings.bucket) {
@@ -434,9 +408,8 @@ function saveSession() {
             sessionToken: _activeCredentials.sessionToken,
         },
         oidc: _activeOidc,
-        // Role-selection: remember the active role for display on restore.
-        // The id_token is deliberately NOT persisted, so switching roles after
-        // a reload requires signing in again.
+        // For display on restore. The id_token is NOT persisted, so switching
+        // roles after a reload means signing in again.
         selectedArn: _activeOidc ? state.oidc.selectedArn : null,
         expiresAt: _activeExpiresAt,
     };
@@ -444,14 +417,12 @@ function saveSession() {
         sessionStorage.setItem(SESSION_KEY, JSON.stringify(blob));
         state.sessionPersisted = true;
     } catch {
-        // Storage unavailable/full -> skip persistence silently.
-        state.sessionPersisted = false;
+        state.sessionPersisted = false; // storage unavailable or full
     }
 }
 
-// Try to restore a persisted session on startup.
-// Returns "true" if a non-expired session
-// was restored and the view was refreshed.
+// Restore a persisted session on startup. True when a non-expired session was
+// restored and the view refreshed.
 export async function restoreSession() {
     if (!_persistSession) return false;
     let blob;
@@ -487,8 +458,8 @@ export async function restoreSession() {
     if (blob.oidc) {
         state.oidc.signedIn = true;
         state.oidc.expiresAt = blob.expiresAt || null;
-        // Active role is known for display; roles list is not restored, so the
-        // picker stays hidden until the user signs in again (no in-memory token).
+        // The roles list is not restored (no in-memory token), so the picker
+        // stays hidden until the next sign-in.
         state.oidc.selectedArn = blob.selectedArn || null;
     }
 
@@ -499,12 +470,10 @@ export async function restoreSession() {
     }
     await refresh();
 
-    // The client-side expiry guard above can still pass while the credentials
-    // are already rejected server-side (clock skew, or a session stored without
-    // an expiry).
-    // In that case refresh() leaves an auth error in the view -- discard the stall
-    // session and fall-back to the Settings modal instead of showing the user
-    // an error screen.
+    // The expiry guard above can pass while the credentials are already
+    // rejected server-side (clock skew, or a blob stored without an expiry).
+    // Then refresh() leaves an auth error: discard the stale session and fall
+    // back to Settings instead of an error screen.
     if (isAuthError(state.view.error)) {
         clearSession();
         discardRestoredSession();
@@ -513,9 +482,8 @@ export async function restoreSession() {
     return true;
 }
 
-// STS/S3 error codes meaning the credentials themselves are invalid or expired
-// (in contrast to AccessDenied where creadentials are valid, but without permission,
-// which mustn't discard the session).
+// The credentials themselves are invalid or expired. AccessDenied is not here:
+// valid credentials lacking a permission must not discard the session.
 const AUTH_ERROR_CODES = new Set([
     'ExpiredToken',
     'ExpiredTokenException',
@@ -535,10 +503,8 @@ function isAuthError(err) {
     return AUTH_ERROR_CODES.has(err.code) || AUTH_ERROR_CODES.has(err.name);
 }
 
-// Roll back the transient state populated by a failed restore so the app boots
-// cleanly into the Settings modal (App.mounted opens it when view.active is
-// false).
-// Region/bucket/buckets are preserved.
+// Roll back a failed restore so the app boots into Settings (App.mounted opens
+// it when view.active is false). Region, bucket and buckets are kept.
 function discardRestoredSession() {
     state.view.active = false;
     state.view.error = null;

@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Root component: top bar (brand, bucket chip, toolbar, theme toggle), the
-// explorer surface or the welcome panel, the drag-drop upload overlay, and
-// all modals. Replaces the AngularJS page shell + the ViewController toolbar.
+// explorer surface or the welcome panel, the drop overlay, and all modals.
 
 import { state, signOut, refresh } from './store.js';
 import { getFilesFromDataTransfer } from './file-utils.js';
@@ -25,25 +24,22 @@ export default {
             state,
             modal: null, // 'settings' | 'addfolder' | 'info' | 'upload' | 'trash' | 'download' | null
             dragover: false,
-            // Mirrors the data-bs-theme attribute (set by theme.js) so the
-            // toggle button can render the right icon reactively.
+            // Mirrors data-bs-theme so the toggle's icon is reactive.
             theme: currentTheme(),
         };
     },
     computed: {
         view() { return state.view; },
-        // Note: there is deliberately no `hasPersistedSession` gate for the
-        // sign-out button any more. Credentials sit in memory for the life of
-        // the page whether or not a session is persisted, so there is always
-        // something to clear while a bucket is open.
+        // Deliberately no `hasPersistedSession` gate on sign-out: credentials
+        // sit in memory whether or not a session is persisted, so there is
+        // always something to clear while a bucket is open.
         anyModalOpen() { return this.modal !== null; },
         selectedCount() { return state.view.selected.length; },
         isDark() { return this.theme === 'dark'; },
         themeToggleTitle() {
             return this.isDark ? 'Switch to light mode' : 'Switch to dark mode';
         },
-        // Session countdown: ms until the active credentials expire (null when
-        // the session has no expiry, e.g. raw IAM keys -> the badge is hidden).
+        // ms until the credentials expire; null (no expiry, e.g. raw IAM keys) hides the pill.
         sessionRemainingMs() {
             if (!state.sessionExpiresAt) return null;
             const exp = Date.parse(state.sessionExpiresAt);
@@ -70,8 +66,7 @@ export default {
         },
     },
     mounted() {
-        // Open Settings on first load, unless a persisted session was already
-        // restored (in which case the bucket view will appear).
+        // Open Settings on first load unless a persisted session was restored.
         if (!state.view.active) {
             this.modal = 'settings';
         }
@@ -106,8 +101,7 @@ export default {
         },
         onFolderPicked(e) {
             const files = Array.from(e.target.files || []);
-            // Mirror the drag/drop path by storing it as fullPath
-            // so the upload preserves folder structure.
+            // As fullPath, like the drag/drop path, so folder structure is kept.
             files.forEach((f) => {
                 if (!f.fullPath && f.webkitRelativePath) f.fullPath = f.webkitRelativePath;
             });

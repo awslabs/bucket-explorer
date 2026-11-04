@@ -1,8 +1,7 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Add Folder modal. Creates a zero-byte object with a trailing slash to
-// simulate a folder. Replaces the AngularJS AddFolderController.
+// New folder dialog: a folder is a zero-byte object with a trailing slash.
 
 import { state, refresh } from '../store.js';
 import { createFolder, stripLeadTrailSlash, normalizeAwsError } from '../s3-service.js';

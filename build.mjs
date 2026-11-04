@@ -1,17 +1,10 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Bundles the AWS SDK v3 surface used by the explorer into a single browser
-// script that exposes a global `AwsSdk` namespace, refreshes the vendored
-// browser libraries (Vue, Bootstrap, Font Awesome) in `vendor/` from
-// node_modules, then assembles the runtime files (index.html, explorer.css, the
-// Vue app under app/, callback.html, oidc-client.js, optional config.json, and
-// everything under vendor/) into a clean `dist/` directory ready for deployment
-// to S3.
-//
-// Every runtime asset is served from the app's own origin: there is no CDN
-// mode. `vendor/` is committed, so the repository's runtime files can also be
-// deployed as-is without running this build at all.
+// Bundles the AWS SDK v3 surface the app uses into one browser script (global
+// `AwsSdk`), refreshes the vendored libraries in `vendor/` from node_modules,
+// then assembles the runtime files into a clean `dist/`. There is no CDN mode,
+// and `vendor/` is committed, so the repo's runtime files also deploy as-is.
 import { build } from 'esbuild';
 import { access, copyFile, cp, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { lstatSync } from 'node:fs';
@@ -44,13 +37,11 @@ await build({
 const { size } = await stat(bundlePath);
 console.log(`Built ${bundlePath} (${(size / 1024).toFixed(1)} KB)`);
 
-// Refresh the committed vendor/ copies of the browser libraries from
-// node_modules. Doing it on every build is what keeps the committed assets, the
-// package.json pins and the license notices from drifting apart.
+// Refreshing vendor/ on every build keeps the committed assets, the
+// package.json pins and the notices from drifting apart.
 const vendoredPaths = [];
 for (const lib of VENDORED_LIBS) {
-    // Guard: the installed asset must match the version vendored-libs.mjs
-    // declares, so the served files and the notices stay consistent.
+    // The installed version must match vendored-libs.mjs.
     const installed = JSON.parse(await readFile(`node_modules/${lib.npmPackage}/package.json`, 'utf8')).version;
     if (installed !== lib.version) {
         throw new Error(
@@ -61,8 +52,7 @@ for (const lib of VENDORED_LIBS) {
         const src = `node_modules/${asset.from}`;
         await mkdir(path.dirname(asset.to), { recursive: true });
         if (asset.dir) {
-            // Replace the tree so files dropped from `include` (or removed
-            // upstream) don't linger in the committed vendor/ directory.
+            // Replace the tree, so dropped files do not linger in vendor/.
             await rm(asset.to, { recursive: true, force: true });
             await cp(src, asset.to, {
                 recursive: true,
@@ -78,8 +68,7 @@ for (const lib of VENDORED_LIBS) {
 }
 console.log(`Refreshed vendored libraries in vendor/: ${VENDORED_LIBS.map((l) => l.key).join(', ')}.`);
 
-// Assemble the deployable artifact. Anything not in this list is build/dev
-// tooling and is not needed at runtime.
+// The runtime files; everything else is build/dev tooling.
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/vendor', { recursive: true });
 
@@ -97,28 +86,23 @@ for (const [src, dest] of requiredFiles) {
     await copyFile(src, dest);
 }
 
-// Mirror the vendored libraries into dist/ at the same relative paths, so the
-// references in index.html work in both the repository and the built output.
+// Same relative paths, so index.html's references work in both trees.
 for (const from of vendoredPaths) {
     const dest = path.join('dist', from);
     await mkdir(path.dirname(dest), { recursive: true });
     await cp(from, dest, { recursive: true });
 }
 
-// Regenerate the vendored-library notices in the shipped file so the embedded
-// license texts match the versions this build actually copied out of
-// node_modules.
+// Regenerate the shipped notices so the license texts match what this build copied.
 updateThirdPartyNotices('dist/THIRD-PARTY-LICENSES');
-// The shipped notices don't need the generator's internal anchors; strip them
-// so dist/THIRD-PARTY-LICENSES reads cleanly. The committed source keeps its
-// markers so it can still be regenerated in place.
+// The shipped copy loses the generator's markers; the committed source keeps
+// them so it can be regenerated in place.
 stripMarkersInFile('dist/THIRD-PARTY-LICENSES');
 
-// The Vue app source (ES modules, no build step) is copied as-is.
+// The app is ES modules with no build step: copied as-is.
 await cp('app', 'dist/app', { recursive: true });
 
-// config.json is optional; when present it enables the Sign-in-with-OIDC
-// option. Deployers ship their own; we never commit one.
+// Optional and never committed: deployers ship their own.
 try {
     await access('config.json');
     await copyFile('config.json', 'dist/config.json');
