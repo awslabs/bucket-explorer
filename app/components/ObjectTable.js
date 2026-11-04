@@ -1,12 +1,9 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Object table + breadcrumb. Replaces the AngularJS ViewController plus the
-// jQuery/DataTables table. Folders sort before objects; clicking a folder
-// navigates into it; clicking an object opens it in a new tab via a
-// short-lived pre-signed URL whose Content-Type is pinned by the app, not
-// taken from the object (see getSignedOpenUrl): types that can be shown
-// safely render inline, everything else downloads.
+// Object table + breadcrumb. Folders sort first; clicking a folder navigates
+// into it; clicking an object opens it in a new tab through a short-lived
+// pre-signed URL whose Content-Type the app pins (see getSignedOpenUrl).
 
 import { state, navigateTo } from '../store.js';
 import {
@@ -15,8 +12,7 @@ import {
 } from '../s3-service.js';
 import { fromNow, formatTimestamp } from '../date-utils.js';
 
-// Extension -> Font Awesome icon for the Name column. Anything not listed
-// gets the generic file icon.
+// Extension -> Font Awesome icon; anything else gets the generic file icon.
 const FILE_ICONS = Object.freeze({
     png: 'fa-file-image', jpg: 'fa-file-image', jpeg: 'fa-file-image', gif: 'fa-file-image',
     webp: 'fa-file-image', svg: 'fa-file-image', bmp: 'fa-file-image', ico: 'fa-file-image',
@@ -114,9 +110,7 @@ export default {
         crumbClick(crumb) {
             navigateTo(crumb.prefix);
         },
-        // Font Awesome class for the row's leading icon: folders get a folder,
-        // objects an icon picked from the key's last extension. Purely
-        // presentational -- the open path still pins the Content-Type itself.
+        // Presentational only: the open path pins the Content-Type itself.
         iconFor(row) {
             if (row.isFolder) return 'fa-folder be-icon-folder';
             const m = /\.([a-z0-9]+)$/i.exec(row.key);

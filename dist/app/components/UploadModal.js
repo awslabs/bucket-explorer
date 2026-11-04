@@ -1,9 +1,8 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Upload modal: review the staged files (from drag/drop or the file picker),
-// upload them with per-file progress, allow cancel. Replaces the AngularJS
-// UploadController. Files are read from state.upload.files.
+// Upload dialog: review the staged files (state.upload.files), upload with
+// per-file progress, allow cancel.
 
 import { state, refresh } from '../store.js';
 import { uploadFile, bytesToSize, normalizeAwsError } from '../s3-service.js';
@@ -25,9 +24,8 @@ export default {
             const exp = Date.parse(state.sessionExpiresAt);
             return Number.isNaN(exp) ? null : exp - state.clock;
         },
-        // Warn before uploading when the session will expire soon (< 30 min): a
-        // long upload that crosses expiry fails partway with ExpiredToken and
-        // can leave orphaned multipart parts.
+        // Under 30 min left: an upload that crosses expiry fails partway with
+        // ExpiredToken and can leave orphaned multipart parts.
         sessionWarn() {
             const ms = this.sessionRemainingMs;
             return ms !== null && ms <= 30 * 60 * 1000;

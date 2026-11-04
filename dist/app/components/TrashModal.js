@@ -1,14 +1,10 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Trash modal: confirm and delete the selected objects/folders. Folders are
-// expanded and deleted page-by-page (see deleteObjects in s3-service.js).
-// Replaces the AngularJS TrashController.
-//
-// On open we run previewDelete() to count what would really be deleted,
-// show that number of objects (not the row count) as the headline,
-// and above a threshold require the count to be typed back before the
-// button becomes active. (similar how AWS console allows for resource deletion)
+// Delete dialog. On open, previewDelete() counts what would really be deleted
+// (folders expand), that count is the headline, and above a threshold it must
+// be typed back before the button arms -- like the AWS console. Folders are
+// then deleted page by page (deleteObjects()).
 import { state, refresh } from '../store.js';
 import {
     deleteObjects, previewDelete, dedupeDeleteSelection, getBucketVersioning, isfolder,
@@ -16,11 +12,10 @@ import {
     mapStorage, normalizeAwsError,
 } from '../s3-service.js';
 
-// Above this many real objects, confirming needs the count typed back.
+// Above this many objects the count must be typed back.
 const TYPED_CONFIRM_THRESHOLD = 100;
 
-// What to type when the true count is unknown or only a lower bound: a digit
-// string would be misleading there.
+// Typed instead when the count is unknown or only a lower bound.
 const CONFIRM_WORD = 'DELETE';
 
 export default {
@@ -188,13 +183,12 @@ export default {
             this.stopped = false;
         },
 
-        // Abort an in-flight delete. Already-deleted objects stay deleted; this
-        // only stops the recursion from continuing.
+        // Already-deleted objects stay deleted; this stops further pages.
         stopDelete() {
             if (this.deleteController) this.deleteController.abort();
         },
 
-        // Count what the delete would really remove, before the button becomes active.
+        // Count what the delete would really remove before the button arms.
         async runPreview() {
             this.reset();
             if (!this.items.length) return;
@@ -221,8 +215,8 @@ export default {
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
                 if (token !== this.previewToken) return;
-                // Cannot size the blast radius (e.g. ListBucket denied):
-                // inform and demand the word input
+                // Cannot size the blast radius (e.g. ListBucket denied): say so
+                // and require the word.
                 this.previewError = normalizeAwsError(err).message || String(err);
             } finally {
                 if (token === this.previewToken) this.counting = false;

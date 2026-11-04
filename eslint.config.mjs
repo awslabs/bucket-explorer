@@ -4,20 +4,15 @@
 import js from '@eslint/js';
 import globals from 'globals';
 
-// Shared style rules, applied to both the browser app (**/*.js) and the
-// Node-side tooling/tests (**/*.mjs) so the whole repo reads the same.
+// One style for the browser app (**/*.js) and the Node tooling/tests (**/*.mjs).
 const styleRules = {
-    // Carry over from .eslintrc
     'indent': ['error', 4],
 
-    // Carry over from inline overrides in explorer.js
     'no-unused-vars': ['error', { 'argsIgnorePattern': '^_' }],
     'no-console': 'off',
     'no-plusplus': 'off',
 
-    // Airbnb-style rules that are reasonable to keep without
-    // pulling in the full airbnb config (which doesn't yet
-    // ship a flat config). Add or remove as desired.
+    // The Airbnb rules worth keeping without the full config.
     'curly': ['error', 'multi-line'],
     'eqeqeq': ['error', 'always', { 'null': 'ignore' }],
     'no-var': 'error',
@@ -39,9 +34,8 @@ const styleRules = {
 
 export default [
     {
-        // Generated, vendored or built output: never hand-edited, so never
-        // linted. vendor/ is the esbuild SDK bundle, dist/ is the committed
-        // build (a copy of the sources), .ash/ is security-scan output.
+        // Generated or copied, never hand-edited: the vendored libraries, the
+        // committed build, security-scan output.
         ignores: ['vendor/', 'dist/', '.ash/'],
     },
     js.configs.recommended,
@@ -60,8 +54,7 @@ export default [
         rules: styleRules,
     },
     {
-        // Node-side ES modules: build.mjs, vendored-libs.mjs, scripts/, test/.
-        // nodeBuiltin (not node) because these are real ESM -- no require,
+        // Node ES modules. nodeBuiltin, not node: real ESM has no require,
         // __dirname or module.
         files: ['**/*.mjs'],
         languageOptions: {
@@ -74,8 +67,7 @@ export default [
         rules: styleRules,
     },
     {
-        // Tests reach into the fake browser environment they install on
-        // globalThis, so the browser globals are legitimate reads here.
+        // Tests read the fake browser environment they install on globalThis.
         files: ['test/**/*.mjs'],
         languageOptions: {
             globals: {

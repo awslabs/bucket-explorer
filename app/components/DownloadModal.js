@@ -1,31 +1,18 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Download modal: expands the selected objects/folders into a flat list of
-// objects (folders recursed fully), then downloads them. Mirrors the
-// UploadModal pattern. Objects are read from state.download.objects (captured
-// when opened).
+// Download dialog: expands the selection (folders recursed) into a flat list,
+// then downloads it. Chromium: the user picks a folder once and each object is
+// streamed to disk with a progress bar. Others: a native browser download per
+// object, "Sent to browser".
 //
-// Two strategies (see s3-service.js downloadSupportsFileSystem):
-//   - Chromium based browsers: the user picks a destination folder once (showDirectoryPicker),
-//     then each object is streamed straight to disk with a per-file progress
-//     bar, preserving the object key's folder structure.
-//   - Non-Chromium based browsers: each object is downloaded by the browsers native download mechanism (no
-//     in-app progress); the row shows "Sent to browser".
-//
-// Local names are relative to the folder being browsed when the dialog opened
-// (state.view.prefix): browsing photos/2026/ and downloading cat.png gives
-// cat.png, not photos/2026/cat.png. Each row carries both: `fullkey` is what
-// S3 is asked for, `localKey` is what is written (or, on the native path,
-// flattened into the filename). See relativeKey() in s3-service.js.
-//
-// On the Chromium path the object names decide what gets written into the
-// folder the user picked - and whoever uploaded to the bucket chose those
-// names. So each file is checked before it is saved (openWritableForKey in
-// s3-service.js): unsafe names are refused, hidden files and names that are
-// already in the folder are skipped unless the user ticks the matching box.
-// What we can tell from the name alone is shown in the list right away, so the
-// user sees what will be skipped before picking a folder.
+// Each row carries `fullkey` (what S3 is asked for) and `localKey` (what is
+// written: the key relative to the folder being browsed, see relativeKey()).
+// On the Chromium path the keys -- chosen by whoever uploaded -- decide what
+// is written into the picked folder, so each file goes through
+// openWritableForKey(): unsafe names refused, hidden and existing files skipped
+// unless opted in. What the name alone reveals is flagged in the list before
+// a folder is picked.
 
 import { state } from '../store.js';
 import {
@@ -37,14 +24,13 @@ import {
 const CONCURRENCY = 3;
 const NATIVE_GAP_MS = 700; // space native anchor-triggered downloads. If not provided, sometimes donloads are failing before they actually began
 
-// Messages for the quasi "fail-closed" outcomes of the Streaming/File System Access path.
+// Row labels for the fail-closed outcomes.
 const SKIP_MESSAGES = {
     UnsafeKey: 'Unsafe name - skipped',
     Hidden: 'Hidden - skipped',
     Exists: 'Exists - skipped',
-    // A browser resolves "." and ".." away before sending the request, so the
-    // pre-signed URL no longer matches what was signed. Nothing to be done -
-    // say so instead of sending the user to an S3 error page.
+    // Browsers resolve "." / ".." away, so the signed URL never matches (see
+    // keyRequestableInBrowser).
     UnrequestableKey: 'Name cannot be downloaded in a browser - skipped',
 };
 
@@ -62,30 +48,26 @@ export default {
             controllers: [],
             pickError: null,
             fsSupported: downloadSupportsFileSystem(),
-            // Streaming/FSA path only. Both defaults are off: replacing a
-            // local file or writing dotfiles into the granted folder must be
-            // an explicit choice
+            // Chromium path. Both off: replacing a file or writing dotfiles
+            // into the granted folder must be an explicit choice.
             replaceExisting: false,
             includeHidden: false,
-            destName: '', // name of the picked directory, once picked
-            // The folder being browsed when the dialog opened; local names
-            // are relative to it. Captured in prepare() so a navigation
-            // behind the dialog cannot change what is written.
+            destName: '', // the picked directory's name
+            // The folder being browsed when the dialog opened, captured in
+            // prepare() so navigating behind the dialog cannot move the files.
             basePrefix: '',
         };
     },
     computed: {
         title() { return state.view.bucket; },
-        // One entry per row: why it will be skipped, or null if it will be
-        // saved. Updates itself when the hidden-files box is ticked. We cannot
-        // say yet whether a file is already there - that needs the folder.
+        // Per row: why it will be skipped, or null. "Exists" is not known yet;
+        // that needs the folder.
         skipReasons() {
             return this.rows.map((row) => {
-                // Applies to both strategies: no browser can fetch this key.
-                // This is about the request, so it looks at the full key.
+                // About the request, so the full key; applies to both paths.
                 if (!keyRequestableInBrowser(row.fullkey)) return 'UnrequestableKey';
                 if (!this.fsSupported) return null;
-                // This is about what gets written, so it looks at the local path.
+                // About what is written, so the local path.
                 return classifyDownloadKey(row.localKey, { includeHidden: this.includeHidden });
             });
         },
@@ -157,11 +139,8 @@ export default {
                 try {
                     dirHandle = await window.showDirectoryPicker({ id: 's3-download', mode: 'readwrite', startIn: 'downloads' });
                 } catch (err) {
-                    // User dismissed the folder picker -> do nothing.
-                    if (err && err.name === 'AbortError') return;
-                    // The browser blocks write access to sensitive folders
-                    // (Downloads, Desktop, Documents, system dirs). Ask the
-                    // user to pick a regular folder and let them retry.
+                    if (err && err.name === 'AbortError') return; // picker dismissed
+                    // The browser refuses write access to system folders.
                     this.pickError = 'That folder cannot be used. Browsers block system folders like '
                         + 'Downloads, Desktop and Documents. Please choose (or create) a regular folder and try again.';
                     return;
@@ -188,11 +167,9 @@ export default {
                     const controller = new AbortController();
                     this.controllers.push(controller);
                     try {
-                        // This throws for a name we will not save (unsafe,
-                        // hidden, or already there) before we download
-                        // anything. markRowError turns it into the row label.
-                        // The local path is the key relative to the folder
-                        // being browsed; the fetch below uses the full key.
+                        // Throws for a name we will not save, before anything
+                        // is downloaded; markRowError labels the row. Local
+                        // path here, full key in the fetch below.
                         const writable = await openWritableForKey(dirHandle, row.localKey, {
                             replaceExisting: this.replaceExisting,
                             includeHidden: this.includeHidden,
@@ -218,9 +195,8 @@ export default {
             await Promise.all(Array.from({ length: n }, () => worker()));
         },
         async runNativePhase(bucket) {
-            // Native downloads are anchor-triggered and cannot be tracked or
-            // aborted from JS; the are ran one at the time, spaced out, so the
-            // browser doesn't fail rapid successive downloads.
+            // Anchor-triggered downloads cannot be tracked or aborted from JS;
+            // they run one at a time, spaced out, or the browser drops some.
             for (const row of this.rows) {
                 if (this.cancelled) break;
                 try {
@@ -248,15 +224,12 @@ export default {
                 row.status = 'error';
                 row.message = SKIP_MESSAGES[code];
             } else if (code === 'TypeMismatchError') {
-                // The name is taken locally by the wrong kind of thing: a
-                // folder sits where this file should go, or a file sits where
-                // one of its parent folders should. Renaming either side is
-                // the user's call. We just report on it and don't look back.
+                // A local folder where the file should go, or a file where a
+                // parent folder should. Renaming either side is the user's call.
                 row.status = 'error';
                 row.message = 'Name clashes with a local folder/file - skipped';
             } else if (code === 'ExpiredPresign') {
-                // Must precede the 403 branch: an expired link is also a 403,
-                // not only Access Denied
+                // Before the 403 branch: an expired link is a 403 too.
                 row.status = 'error';
                 row.message = 'Download link expired - retry (check the system clock)';
             } else if (code === 'AccessDenied' || err.statusCode === 403) {

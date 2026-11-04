@@ -1,9 +1,7 @@
 // Copyright 2018-2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Framework-agnostic helpers for collecting dropped/selected files, including
-// recursive directory expansion via the webkitGetAsEntry API. Ported from the
-// original explorer.js UploadController helpers.
+// Collect dropped/selected files, expanding directories through webkitGetAsEntry.
 
 function readEntriesPromise(directoryReader) {
     return new Promise((resolve, reject) => {

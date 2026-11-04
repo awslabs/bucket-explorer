@@ -1,35 +1,31 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Settings modal: region, bucket, authentication mode, OIDC sign-in.
-// Replaces the AngularJS SettingsController + the ng-show/ng-hide markup.
-// Conditional credential fields use v-if (not v-show) so hidden required
-// inputs never block submission.
-
+// Settings dialog: region, bucket, authentication, OIDC sign-in. Conditional
+// credential fields use v-if (not v-show) so hidden required inputs never
+// block submission.
 //
-// Bucket check: a status line under the bucket field says whether the
-// region + bucket + credentials combination works, before Open bucket is
-// clicked (probeBucket() in s3-service.js explains what a browser can and
-// cannot learn). Deliberately NOT on every keystroke: the check is a SIGNED
-// request, so a half-typed name like "acme" would reach whoever owns "acme",
-// whose access logs can record the caller's IAM principal. It runs when the
-// bucket field loses focus, a saved bucket is picked, the region changes, or
-// the credentials become complete -- and only for a syntactically valid name.
-// It is advisory: only an invalid name disables Open bucket.
+// Bucket check: a line under the bucket field says whether region + bucket +
+// credentials work before Open bucket is clicked (see probeBucket()). Never on
+// a keystroke: the check is a SIGNED request, so a half-typed "acme" would
+// reach whoever owns "acme", whose logs record the caller's IAM principal. It
+// runs on blur, on picking a saved bucket, on a region change, or once the
+// credentials are complete, and only for a valid name. Advisory: only an
+// invalid name disables Open bucket.
 
 import { state, applySettings, signInWithOidc, selectRole } from '../store.js';
 import { bucketNameProblem, probeBucket } from '../s3-service.js';
 
-// Delay after a credential/prefix edit before checking, so a half-typed
-// secret key never produces a (false) "credentials refused".
+// Wait after a credential/prefix edit, so a half-typed secret never yields a
+// false "refused".
 export const CHECK_DEBOUNCE_MS = 600;
 
-// AWS access key IDs are 16-128 uppercase alphanumerics; secret access keys
-// are 40 characters. Anything shorter is still being typed.
+// Access key IDs are 16-128 uppercase alphanumerics; secret keys are 40 chars.
+// Anything shorter is still being typed.
 const KEY_ID = /^[A-Z0-9]{16,128}$/;
 const MIN_SECRET_LENGTH = 40;
 
-// Why S3 refused the credentials, for the amber line.
+// For the amber line.
 const REFUSED_REASONS = {
     AccessDenied: 'access denied (no s3:ListBucket for this bucket or prefix?)',
     AllAccessDisabled: 'all access to this bucket has been disabled',
@@ -71,14 +67,12 @@ export default {
             regions: REGIONS,
             submitting: false,
             bucketlistTouched: false,
-            // Bucket check. `check.key` is what was checked; a result only
-            // shows while it still matches the form (see bucketStatus).
+            // Bucket check. A result shows only while check.key still matches the form.
             bucketBlurred: false,
             check: { key: null, state: 'idle', code: '' },
             checkTimer: null,
-            // The AbortController of the check in flight. Also the guard
-            // against late answers: a run may only write its result while its
-            // controller is still this one.
+            // The in-flight check's AbortController; a run may only write its
+            // result while this is still its controller (late answers drop).
             checkController: null,
         };
     },
@@ -95,14 +89,14 @@ export default {
             return r ? `${r[1]}, ${r[0]}` : this.checkRegion;
         },
         bucketNameIssue() { return bucketNameProblem(this.bucketName); },
-        // MFA mode: the working credentials only exist after GetSessionToken
-        // with the code, and a probe must not spend it -- with the raw keys a
-        // policy requiring MFA would report a misleading "refused".
+        // MFA: the working credentials only exist after GetSessionToken with
+        // the code, which a probe must not spend; the raw keys would report a
+        // misleading "refused" under an MFA-requiring policy.
         checkWaitsForMfa() {
             return this.settings.auth === 'auth' && this.settings.mfa.use === 'yes';
         },
-        // The credentials a check may sign with, or null while they are not
-        // complete. Same shape as applySettings() builds from the form.
+        // What a check may sign with (same shape applySettings() builds), or
+        // null while incomplete.
         checkCredentials() {
             const s = this.settings;
             if (this.checkWaitsForMfa) return null;
@@ -186,8 +180,7 @@ export default {
             if (st.kind === 'danger') return 'is-invalid';
             return null;
         },
-        // Show the free-form bucket text input only when there are no saved
-        // buckets, or the user explicitly picked "Other ..." in the dropdown.
+        // Free-form input only with no saved buckets, or after "Other ...".
         showBucketInput() {
             const s = this.settings;
             return !s.buckets.length
@@ -197,13 +190,11 @@ export default {
             const s = this.settings;
             const bucket = s.selected_bucket || s.entered_bucket;
             if (!bucket) return false;
-            // The only bucket-check result that blocks: a name S3 can never
-            // accept. "Unreachable" etc. stay advisory -- Open bucket reports
-            // the real error, and a network blip must not prevent trying.
+            // The only check result that blocks: a name S3 can never accept.
+            // "Unreachable" stays advisory; Open bucket reports the real error.
             if (this.bucketNameIssue) return false;
-            // OIDC: require credentials to have actually been obtained (a
-            // session token is present) and no fetch in flight -- in
-            // role-selection mode "signed in" precedes picking a role.
+            // OIDC: credentials obtained (session token present) and nothing in
+            // flight -- in role-selection mode "signed in" precedes the role.
             if (s.auth === 'oidc') return this.oidc.signedIn && !!s.cred.sessionToken && !this.oidc.busy;
             if (!s.cred.accessKeyId || !s.cred.secretAccessKey) return false;
             if (s.auth === 'temp' && !s.cred.sessionToken) return false;
@@ -240,12 +231,10 @@ export default {
             this.bucketBlurred = true;
             this.scheduleCheck(0, { force: true });
         },
-        // Run a check after `delay` ms, replacing any pending one. Nothing is
-        // scheduled when there is nothing to check (invalid name, incomplete
-        // credentials, MFA mode). `force` re-checks a finished non-green result
-        // for the same inputs -- used by the explicit actions (leaving the
-        // field, picking a bucket), since the bucket's CORS or policy may have
-        // just been fixed elsewhere.
+        // Check after `delay` ms, replacing any pending one; nothing when there
+        // is nothing to check. `force` (explicit actions: blur, picking a
+        // bucket) re-checks a non-green result for the same inputs, since the
+        // bucket's CORS or policy may just have been fixed elsewhere.
         scheduleCheck(delay, { force = false } = {}) {
             clearTimeout(this.checkTimer);
             this.checkTimer = null;
@@ -258,8 +247,8 @@ export default {
                 this.runCheck({ force });
             }, delay);
         },
-        // Abort the request in flight, if any. Its "checking" state is cleared
-        // too, or a later check of the same inputs would wait for it forever.
+        // Abort the request in flight and clear its "checking" state, or a
+        // later check of the same inputs would wait for it forever.
         abortCheck() {
             if (this.checkController) {
                 try { this.checkController.abort(); } catch { /* ignore */ }
@@ -277,9 +266,8 @@ export default {
         async runCheck({ force = false } = {}) {
             const key = this.checkKey;
             if (!key) return;
-            // Already answering, or already answered, for exactly these inputs:
-            // no second request. Only an explicit action re-checks, and never
-            // a green result.
+            // Same inputs already answering or answered: no second request.
+            // Only an explicit action re-checks, and never a green result.
             if (this.check.key === key) {
                 const st = this.check.state;
                 if (st === 'checking' || st === 'ok') return;
@@ -298,9 +286,8 @@ export default {
                 delimiter: s.delimiter || '',
                 signal: controller.signal,
             });
-            // A newer check (or a close) replaced or cleared the controller:
-            // this answer is for inputs the form no longer holds. Drop it.
-            // (Does not rely on probeBucket noticing the abort.)
+            // A newer check or a close replaced the controller: this answer is
+            // for inputs the form no longer holds.
             if (this.checkController !== controller) return;
             this.checkController = null;
             this.check = { key, state: result.state, code: result.code || '' };
@@ -318,10 +305,8 @@ export default {
             }
         },
         signIn() { signInWithOidc(); },
-        // Role-selection mode: re-vend credentials for the chosen role. The
-        // store is the source of truth for the active selection, so we pass the
-        // event value rather than v-model-ing state directly (a failed switch
-        // then leaves the previous selection intact).
+        // The store owns the active role, so the event value is passed rather
+        // than v-model-ed: a failed switch leaves the previous selection intact.
         onRoleChange(e) { selectRole(e.target.value); },
     },
     template: `

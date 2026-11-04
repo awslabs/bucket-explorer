@@ -1,8 +1,7 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Info modal: shows the bucket's CORS configuration and bucket policy.
-// Replaces the AngularJS InfoController (About/CORS/Policy tabs).
+// Info dialog: About, the bucket's CORS configuration and its policy.
 
 import { state } from '../store.js';
 import { getBucketPolicy, getBucketCors, normalizeAwsError } from '../s3-service.js';

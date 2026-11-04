@@ -1,9 +1,8 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Evaluates the built IIFE bundle in a browser-like global and confirms the
-// expected named exports under each namespace. Catches accidental tree-shake
-// issues without needing a real browser.
+// Evaluates the built bundle in a browser-like global and checks the expected
+// exports exist: catches a tree-shaken export without a browser.
 import { readFileSync } from 'node:fs';
 
 const code = readFileSync(new URL('../vendor/aws-sdk-bundle.js', import.meta.url), 'utf8');
