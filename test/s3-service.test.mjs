@@ -123,6 +123,147 @@ test('correctClockSkew is non-fatal when HeadBucket fails', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Bucket check (Settings dialog): local name rules + the signed probe
+// ---------------------------------------------------------------------------
+
+// Credentials typed into the form but not applied. Distinct from CREDS (the
+// applied session) so a test can tell which one signed a request.
+const FORM_CREDS = { accessKeyId: 'FORMKEYIDPROBE0001', secretAccessKey: 'form-secret'.padEnd(40, 'x') };
+
+test('bucketNameProblem accepts valid names and names the rule a bad one breaks', async () => {
+    const { env, svc } = await setup();
+    try {
+        for (const ok of ['abc', 'my-bucket', 'logs.example.com', 'a1b2c3', 'x'.repeat(63), 'data-an', '']) {
+            assert.equal(svc.bucketNameProblem(ok), null, `"${ok}" is valid`);
+        }
+        const bad = {
+            ab: /3 to 63/,
+            ['x'.repeat(64)]: /3 to 63/,
+            'My-Bucket': /lowercase/,
+            'my_bucket': /only lowercase letters, digits, dots and hyphens/,
+            'my bucket': /only lowercase/,
+            '-bucket': /start and end/,
+            'bucket.': /start and end/,
+            'my..bucket': /two dots/,
+            '192.168.5.4': /IP address/,
+            'xn--bucket': /prefix "xn--"/,
+            'sthree-bucket': /prefix "sthree-"/,
+            'amzn-s3-demo-bucket': /prefix "amzn-s3-demo-"/,
+            'bucket-s3alias': /suffix "-s3alias"/,
+            'bucket--ol-s3': /suffix "--ol-s3"/,
+            'bucket.mrap': /suffix ".mrap"/,
+            'bucket--x-s3': /suffix "--x-s3"/,
+            'bucket--table-s3': /suffix "--table-s3"/,
+        };
+        for (const [name, why] of Object.entries(bad)) {
+            assert.match(svc.bucketNameProblem(name) || '', why, name);
+        }
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('probeBucket lists one key with the form credentials through a throwaway client, leaving awsState alone', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        fake.on('ListObjectsCommand', { Contents: [] });
+        const result = await svc.probeBucket({
+            bucket: 'probe-bucket',
+            region: 'eu-west-1',
+            credentials: { ...FORM_CREDS, sessionToken: 'form-token' },
+            prefix: 'photos/',
+            delimiter: '/',
+        });
+
+        assert.deepEqual(result, { state: 'ok', code: '' });
+        assert.equal(fake.calls.length, 1, 'exactly one request');
+        assert.deepEqual(fake.calls[0], {
+            client: 's3',
+            command: 'ListObjectsCommand',
+            // The same call Open bucket starts with: prefix and delimiter as
+            // the form has them, so a prefix-scoped policy answers the same.
+            input: { Bucket: 'probe-bucket', MaxKeys: 1, Prefix: 'photos/', Delimiter: '/' },
+        });
+        const cfg = fake.clientConfigs.s3.at(-1);
+        assert.equal(cfg.region, 'eu-west-1', 'the form region, not the session region');
+        assert.deepEqual(cfg.credentials, { ...FORM_CREDS, sessionToken: 'form-token' });
+        assert.equal(cfg.maxAttempts, 1, 'no retries: one request per check');
+        assert.equal(cfg.requestChecksumCalculation, 'WHEN_REQUIRED', 'built like every other S3 client');
+
+        // The session is untouched: the next regular client still carries
+        // the applied region and credentials.
+        svc.awsState.s3();
+        const after = fake.clientConfigs.s3.at(-1);
+        assert.equal(after.region, 'eu-central-1');
+        assert.deepEqual(after.credentials, CREDS);
+        assert.equal(svc.awsState.getRegion(), 'eu-central-1');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('probeBucket maps what S3 lets the browser read onto the status states', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        const http = (status) => ({ $metadata: { httpStatusCode: status } });
+        const cases = [
+            // A readable 403 proves the bucket exists (its CORS made it readable).
+            [awsError('AccessDenied', http(403)), { state: 'refused', code: 'AccessDenied' }],
+            [awsError('SignatureDoesNotMatch', http(403)), { state: 'refused', code: 'SignatureDoesNotMatch' }],
+            [awsError('ExpiredToken', http(400)), { state: 'refused', code: 'ExpiredToken' }],
+            [awsError('RequestTimeTooSkewed', http(403)), { state: 'refused', code: 'RequestTimeTooSkewed' }],
+            [awsError('Forbidden', http(403)), { state: 'refused', code: 'Forbidden' }],
+            // No HTTP status: the browser hid the response (CORS) -- missing
+            // bucket, wrong region and no CORS rule all land here.
+            [new TypeError('Failed to fetch'), { state: 'unreachable', code: '' }],
+            // Readable variants, kept so the mapping is complete.
+            [awsError('NoSuchBucket', http(404)), { state: 'missing', code: 'NoSuchBucket' }],
+            [awsError('PermanentRedirect', http(301)), { state: 'wrong-region', code: 'PermanentRedirect' }],
+            [awsError('AuthorizationHeaderMalformed', http(400)), { state: 'wrong-region', code: 'AuthorizationHeaderMalformed' }],
+            [awsError('InvalidBucketName', http(400)), { state: 'invalid-name', code: 'InvalidBucketName' }],
+            [awsError('InternalError', http(500)), { state: 'error', code: 'InternalError' }],
+        ];
+        for (const [err, expected] of cases) {
+            fake.on('ListObjectsCommand', err);
+            const result = await svc.probeBucket({ bucket: 'b-probe', region: 'eu-west-1', credentials: FORM_CREDS });
+            assert.deepEqual(result, expected, `${err.name}`);
+        }
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('probeBucket reports an aborted check as cancelled and never sends unsigned', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        // Aborted while in flight: whatever S3 answered must be ignored.
+        const controller = new AbortController();
+        fake.on('ListObjectsCommand', () => {
+            controller.abort();
+            return {};
+        });
+        const aborted = await svc.probeBucket({
+            bucket: 'b-probe', region: 'eu-west-1', credentials: FORM_CREDS, signal: controller.signal,
+        });
+        assert.equal(aborted.state, 'cancelled');
+
+        // The SDK's own abort error, same outcome.
+        fake.on('ListObjectsCommand', awsError('AbortError'));
+        assert.equal((await svc.probeBucket({ bucket: 'b-probe', credentials: FORM_CREDS })).state, 'cancelled');
+
+        // No (complete) credentials: nothing is sent at all.
+        const sent = fake.calls.length;
+        for (const credentials of [null, undefined, { accessKeyId: 'FORMKEYIDPROBE0001' }, { secretAccessKey: 'x' }]) {
+            const skipped = await svc.probeBucket({ bucket: 'b-probe', region: 'eu-west-1', credentials });
+            assert.equal(skipped.state, 'skipped');
+        }
+        assert.equal(fake.calls.length, sent, 'no request without credentials');
+    } finally {
+        env.uninstall();
+    }
+});
+
+// ---------------------------------------------------------------------------
 // Presigned URLs + native download
 // ---------------------------------------------------------------------------
 

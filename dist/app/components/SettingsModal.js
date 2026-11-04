@@ -6,7 +6,40 @@
 // Conditional credential fields use v-if (not v-show) so hidden required
 // inputs never block submission.
 
+//
+// Bucket check: a status line under the bucket field says whether the
+// region + bucket + credentials combination works, before Open bucket is
+// clicked (probeBucket() in s3-service.js explains what a browser can and
+// cannot learn). Deliberately NOT on every keystroke: the check is a SIGNED
+// request, so a half-typed name like "acme" would reach whoever owns "acme",
+// whose access logs can record the caller's IAM principal. It runs when the
+// bucket field loses focus, a saved bucket is picked, the region changes, or
+// the credentials become complete -- and only for a syntactically valid name.
+// It is advisory: only an invalid name disables Open bucket.
+
 import { state, applySettings, signInWithOidc, selectRole } from '../store.js';
+import { bucketNameProblem, probeBucket } from '../s3-service.js';
+
+// Delay after a credential/prefix edit before checking, so a half-typed
+// secret key never produces a (false) "credentials refused".
+export const CHECK_DEBOUNCE_MS = 600;
+
+// AWS access key IDs are 16-128 uppercase alphanumerics; secret access keys
+// are 40 characters. Anything shorter is still being typed.
+const KEY_ID = /^[A-Z0-9]{16,128}$/;
+const MIN_SECRET_LENGTH = 40;
+
+// Why S3 refused the credentials, for the amber line.
+const REFUSED_REASONS = {
+    AccessDenied: 'access denied (no s3:ListBucket for this bucket or prefix?)',
+    AllAccessDisabled: 'all access to this bucket has been disabled',
+    InvalidAccessKeyId: 'the access key ID is not known to AWS',
+    SignatureDoesNotMatch: 'the secret access key does not match the access key ID',
+    ExpiredToken: 'the session token has expired',
+    TokenRefreshRequired: 'the session token has expired',
+    InvalidToken: 'the session token is not valid',
+    RequestTimeTooSkewed: "this computer's clock is too far off",
+};
 
 const REGIONS = [
     ['ap-south-1', 'Asia Pacific (Mumbai)'],
@@ -38,11 +71,121 @@ export default {
             regions: REGIONS,
             submitting: false,
             bucketlistTouched: false,
+            // Bucket check. `check.key` is what was checked; a result only
+            // shows while it still matches the form (see bucketStatus).
+            bucketBlurred: false,
+            check: { key: null, state: 'idle', code: '' },
+            checkTimer: null,
+            // The AbortController of the check in flight. Also the guard
+            // against late answers: a run may only write its result while its
+            // controller is still this one.
+            checkController: null,
         };
     },
     computed: {
         settings() { return state.settings; },
         oidc() { return state.oidc; },
+        bucketName() {
+            return this.settings.selected_bucket || this.settings.entered_bucket || '';
+        },
+        // The region the check (and Open bucket) will use.
+        checkRegion() { return this.settings.region || 'us-east-1'; },
+        regionLabel() {
+            const r = REGIONS.find(([code]) => code === this.checkRegion);
+            return r ? `${r[1]}, ${r[0]}` : this.checkRegion;
+        },
+        bucketNameIssue() { return bucketNameProblem(this.bucketName); },
+        // MFA mode: the working credentials only exist after GetSessionToken
+        // with the code, and a probe must not spend it -- with the raw keys a
+        // policy requiring MFA would report a misleading "refused".
+        checkWaitsForMfa() {
+            return this.settings.auth === 'auth' && this.settings.mfa.use === 'yes';
+        },
+        // The credentials a check may sign with, or null while they are not
+        // complete. Same shape as applySettings() builds from the form.
+        checkCredentials() {
+            const s = this.settings;
+            if (this.checkWaitsForMfa) return null;
+            if (s.auth === 'oidc' && (!this.oidc.signedIn || this.oidc.busy || !s.cred.sessionToken)) return null;
+            const { accessKeyId, secretAccessKey, sessionToken } = s.cred;
+            if (!KEY_ID.test(accessKeyId || '') || (secretAccessKey || '').length < MIN_SECRET_LENGTH) return null;
+            if (s.auth === 'temp' && !sessionToken) return null;
+            return { accessKeyId, secretAccessKey, ...(sessionToken ? { sessionToken } : {}) };
+        },
+        // Everything a check depends on, as one string; null = nothing to check.
+        checkKey() {
+            if (!this.bucketName || this.bucketNameIssue) return null;
+            const c = this.checkCredentials;
+            if (!c) return null;
+            const s = this.settings;
+            return [this.checkRegion, this.bucketName, s.prefix || '', s.delimiter || '',
+                c.accessKeyId, c.secretAccessKey, c.sessionToken || ''].join('\n');
+        },
+        // Fingerprint of the credential inputs: its change triggers a check.
+        credentialsFingerprint() {
+            const s = this.settings;
+            return [s.auth, s.mfa.use, s.cred.accessKeyId, s.cred.secretAccessKey,
+                s.cred.sessionToken, this.oidc.signedIn, this.oidc.busy].join('\n');
+        },
+        // The line under the bucket field: { kind, icon, text, hint } or null.
+        bucketStatus() {
+            const name = this.bucketName;
+            if (!name) return null;
+            const fromList = !!this.settings.selected_bucket;
+            if (this.bucketNameIssue) {
+                if (!this.bucketBlurred && !fromList) return null; // still typing
+                return { kind: 'danger', icon: 'fa-circle-xmark', text: `Not a valid bucket name: ${this.bucketNameIssue}.` };
+            }
+            if (this.checkWaitsForMfa) {
+                return { kind: 'neutral', icon: 'fa-circle-info', text: 'Checked when you open the bucket (the MFA code is only used then).' };
+            }
+            if (!this.checkCredentials) {
+                const text = this.settings.auth === 'oidc'
+                    ? 'Checked once you are signed in.'
+                    : 'Checked once the credentials are entered.';
+                return { kind: 'neutral', icon: 'fa-circle-info', text };
+            }
+            if (this.check.key !== this.checkKey || this.check.state === 'idle') {
+                // Typed but not left yet: say nothing until the check runs.
+                return null;
+            }
+            const where = this.regionLabel;
+            switch (this.check.state) {
+            case 'checking':
+                return { kind: 'neutral', icon: 'fa-circle-notch fa-spin', text: `Checking the bucket in ${where}...` };
+            case 'ok':
+                return { kind: 'ok', icon: 'fa-circle-check', text: `Bucket found in ${where}.` };
+            case 'refused':
+                return {
+                    kind: 'warn',
+                    icon: 'fa-triangle-exclamation',
+                    text: `The bucket exists, but these credentials were refused: ${REFUSED_REASONS[this.check.code] || this.check.code || 'access denied'}.`,
+                };
+            case 'missing':
+                return { kind: 'danger', icon: 'fa-circle-xmark', text: 'No bucket with this name exists.' };
+            case 'wrong-region':
+                return { kind: 'danger', icon: 'fa-circle-xmark', text: `The bucket is not in ${where}.`, hint: 'Pick the region the bucket was created in.' };
+            case 'invalid-name':
+                return { kind: 'danger', icon: 'fa-circle-xmark', text: 'S3 rejected this bucket name.' };
+            case 'unreachable':
+                return {
+                    kind: 'danger',
+                    icon: 'fa-circle-xmark',
+                    text: `Can't reach this bucket in ${where}.`,
+                    hint: 'It may not exist, it may be in another region, or its CORS rules may not allow this site.',
+                };
+            default:
+                return { kind: 'warn', icon: 'fa-triangle-exclamation', text: `Couldn't check the bucket${this.check.code ? ` (${this.check.code})` : ''}.` };
+            }
+        },
+        // Bootstrap's green/red field border, matching the status line.
+        bucketFieldClass() {
+            const st = this.bucketStatus;
+            if (!st) return null;
+            if (st.kind === 'ok') return 'is-valid';
+            if (st.kind === 'danger') return 'is-invalid';
+            return null;
+        },
         // Show the free-form bucket text input only when there are no saved
         // buckets, or the user explicitly picked "Other ..." in the dropdown.
         showBucketInput() {
@@ -54,6 +197,10 @@ export default {
             const s = this.settings;
             const bucket = s.selected_bucket || s.entered_bucket;
             if (!bucket) return false;
+            // The only bucket-check result that blocks: a name S3 can never
+            // accept. "Unreachable" etc. stay advisory -- Open bucket reports
+            // the real error, and a network blip must not prevent trying.
+            if (this.bucketNameIssue) return false;
             // OIDC: require credentials to have actually been obtained (a
             // session token is present) and no fetch in flight -- in
             // role-selection mode "signed in" precedes picking a role.
@@ -64,12 +211,99 @@ export default {
             return true;
         },
     },
+    watch: {
+        show(open) {
+            if (open) {
+                this.bucketBlurred = false;
+                this.scheduleCheck(0); // e.g. reopened with a bucket already chosen
+            } else {
+                this.cancelCheck();
+            }
+        },
+        'settings.region'() { this.scheduleCheck(0); },
+        'settings.prefix'() { this.scheduleCheck(CHECK_DEBOUNCE_MS); },
+        'settings.delimiter'() { this.scheduleCheck(0); },
+        credentialsFingerprint() { this.scheduleCheck(CHECK_DEBOUNCE_MS); },
+    },
+    beforeUnmount() {
+        this.cancelCheck();
+    },
     methods: {
         onBucketSelectChange() {
             this.bucketlistTouched = true;
             if (this.settings.selected_bucket !== '') {
                 this.settings.entered_bucket = '';
             }
+            this.scheduleCheck(0, { force: true });
+        },
+        onBucketBlur() {
+            this.bucketBlurred = true;
+            this.scheduleCheck(0, { force: true });
+        },
+        // Run a check after `delay` ms, replacing any pending one. Nothing is
+        // scheduled when there is nothing to check (invalid name, incomplete
+        // credentials, MFA mode). `force` re-checks a finished non-green result
+        // for the same inputs -- used by the explicit actions (leaving the
+        // field, picking a bucket), since the bucket's CORS or policy may have
+        // just been fixed elsewhere.
+        scheduleCheck(delay, { force = false } = {}) {
+            clearTimeout(this.checkTimer);
+            this.checkTimer = null;
+            if (!this.checkKey) {
+                this.abortCheck();
+                return;
+            }
+            this.checkTimer = setTimeout(() => {
+                this.checkTimer = null;
+                this.runCheck({ force });
+            }, delay);
+        },
+        // Abort the request in flight, if any. Its "checking" state is cleared
+        // too, or a later check of the same inputs would wait for it forever.
+        abortCheck() {
+            if (this.checkController) {
+                try { this.checkController.abort(); } catch { /* ignore */ }
+                this.checkController = null;
+            }
+            if (this.check.state === 'checking') {
+                this.check = { key: null, state: 'idle', code: '' };
+            }
+        },
+        cancelCheck() {
+            clearTimeout(this.checkTimer);
+            this.checkTimer = null;
+            this.abortCheck(); // clears checkController: an in-flight answer can no longer land
+        },
+        async runCheck({ force = false } = {}) {
+            const key = this.checkKey;
+            if (!key) return;
+            // Already answering, or already answered, for exactly these inputs:
+            // no second request. Only an explicit action re-checks, and never
+            // a green result.
+            if (this.check.key === key) {
+                const st = this.check.state;
+                if (st === 'checking' || st === 'ok') return;
+                if (st !== 'idle' && !force) return;
+            }
+            this.abortCheck();
+            const controller = new AbortController();
+            this.checkController = controller;
+            this.check = { key, state: 'checking', code: '' };
+            const s = this.settings;
+            const result = await probeBucket({
+                bucket: this.bucketName,
+                region: this.checkRegion,
+                credentials: this.checkCredentials,
+                prefix: s.prefix || '',
+                delimiter: s.delimiter || '',
+                signal: controller.signal,
+            });
+            // A newer check (or a close) replaced or cleared the controller:
+            // this answer is for inputs the form no longer holds. Drop it.
+            // (Does not rely on probeBucket noticing the abort.)
+            if (this.checkController !== controller) return;
+            this.checkController = null;
+            this.check = { key, state: result.state, code: result.code || '' };
         },
         async onSubmit() {
             if (!this.canSubmit || this.submitting) return;
@@ -114,14 +348,30 @@ export default {
                     </div>
                     <div class="col-md-7" v-if="settings.buckets.length">
                       <label class="form-label" for="st-bucket-list">Bucket</label>
-                      <select id="st-bucket-list" class="form-select" v-model="settings.selected_bucket" @change="onBucketSelectChange">
+                      <select id="st-bucket-list" class="form-select" v-model="settings.selected_bucket" @change="onBucketSelectChange"
+                              :class="settings.selected_bucket ? bucketFieldClass : null"
+                              :aria-describedby="settings.selected_bucket && bucketStatus ? 'st-bucket-status' : null">
                         <option v-for="b in settings.buckets" :key="b" :value="b">{{ b }}</option>
                         <option value="">Other ...</option>
                       </select>
+                      <div v-if="settings.selected_bucket && bucketStatus" id="st-bucket-status"
+                           class="be-field-status" :class="'be-field-status-' + bucketStatus.kind" role="status" aria-live="polite">
+                        <i class="fa" :class="bucketStatus.icon" aria-hidden="true"></i>
+                        <span>{{ bucketStatus.text }}<span v-if="bucketStatus.hint" class="be-field-status-hint">{{ bucketStatus.hint }}</span></span>
+                      </div>
                     </div>
                     <div class="col-md-7" v-if="showBucketInput">
                       <label class="form-label" for="st-bucket">Bucket{{ settings.buckets.length ? ' name' : '' }}</label>
-                      <input id="st-bucket" v-model="settings.entered_bucket" type="text" class="form-control" placeholder="my-bucket"/>
+                      <input id="st-bucket" v-model.trim="settings.entered_bucket" type="text" class="form-control" placeholder="my-bucket"
+                             autocomplete="off" spellcheck="false" @blur="onBucketBlur"
+                             :class="!settings.selected_bucket ? bucketFieldClass : null"
+                             :aria-invalid="!settings.selected_bucket && bucketFieldClass === 'is-invalid' ? 'true' : null"
+                             :aria-describedby="!settings.selected_bucket && bucketStatus ? 'st-bucket-status' : null"/>
+                      <div v-if="!settings.selected_bucket && bucketStatus" id="st-bucket-status"
+                           class="be-field-status" :class="'be-field-status-' + bucketStatus.kind" role="status" aria-live="polite">
+                        <i class="fa" :class="bucketStatus.icon" aria-hidden="true"></i>
+                        <span>{{ bucketStatus.text }}<span v-if="bucketStatus.hint" class="be-field-status-hint">{{ bucketStatus.hint }}</span></span>
+                      </div>
                     </div>
                   </div>
                 </section>

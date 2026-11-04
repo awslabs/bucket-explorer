@@ -896,6 +896,55 @@ body {
     flex-wrap: wrap;
 }
 
+/* The bucket check's line under the bucket field (SettingsModal.js). Wraps,
+   unlike .be-pill: the "can't reach" text is a sentence plus a hint. */
+.be-field-status {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+    margin-top: 0.45rem;
+    font-size: 0.83rem;
+    line-height: 1.4;
+}
+
+.be-field-status .fa {
+    flex: none;
+    margin-top: 0.18em;
+}
+
+.be-field-status-ok {
+    color: var(--be-ok);
+}
+
+.be-field-status-warn {
+    color: var(--be-warn);
+}
+
+.be-field-status-danger {
+    color: var(--be-danger);
+}
+
+.be-field-status-neutral {
+    color: var(--be-text-muted);
+}
+
+.be-field-status-hint {
+    display: block;
+    color: var(--be-text-muted);
+}
+
+/* Bootstrap's is-valid / is-invalid borders, in the theme's own green/red
+   (Bootstrap's default colours ignore the --be-* palette). */
+.form-control.is-valid,
+.form-select.is-valid {
+    border-color: var(--be-ok);
+}
+
+.form-control.is-invalid,
+.form-select.is-invalid {
+    border-color: var(--be-danger);
+}
+
 .form-control,
 .form-select {
     background-color: var(--be-surface);

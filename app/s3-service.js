@@ -81,6 +81,25 @@ function buildClientConfig() {
     return cfg;
 }
 
+// Every S3 client -- the session's (awsState.s3()) and the throwaway one
+// probeBucket() builds from not-yet-applied form values -- goes through here,
+// so the two can never differ in anything but region and credentials.
+function makeS3Client(cfg) {
+    // The AWS SDK (>= late-2024 releases) defaults to adding CRC32
+    // request checksums (requestChecksumCalculation = WHEN_SUPPORTED).
+    // For browser multipart uploads via lib-storage this produces an
+    // "InvalidRequest: ... checksum for each part ... was missing"
+    // error from S3. Reverting to WHEN_REQUIRED disables the default
+    // per-part checksum and restores working multipart uploads.
+    // UPDATE: It seems that the CRC32 request checksums need to have
+    // header: x-amz-checksum-crc32 added to the CORS configuration of
+    // the bucket. The code will be expanded to support both; WHEN_REQUIRED
+    // and default CRC32 request checksums in the next releases
+    cfg.requestChecksumCalculation = 'WHEN_REQUIRED';
+    cfg.responseChecksumValidation = 'WHEN_REQUIRED';
+    return new S3.S3Client(cfg);
+}
+
 export const awsState = {
     update({ region, credentials } = {}) {
         if (region !== undefined) _region = region || 'us-east-1';
@@ -91,20 +110,7 @@ export const awsState = {
     setSystemClockOffset(offset) { _systemClockOffset = offset; },
     getRegion() { return _region; },
     s3() {
-        const cfg = buildClientConfig();
-        // The AWS SDK (>= late-2024 releases) defaults to adding CRC32
-        // request checksums (requestChecksumCalculation = WHEN_SUPPORTED).
-        // For browser multipart uploads via lib-storage this produces an
-        // "InvalidRequest: ... checksum for each part ... was missing"
-        // error from S3. Reverting to WHEN_REQUIRED disables the default
-        // per-part checksum and restores working multipart uploads.
-        // UPDATE: It seems that the CRC32 request checksums need to have
-        // header: x-amz-checksum-crc32 added to the CORS configuration of
-        // the bucket. The code will be expanded to support both; WHEN_REQUIRED
-        // and default CRC32 request checksums in the next releases
-        cfg.requestChecksumCalculation = 'WHEN_REQUIRED';
-        cfg.responseChecksumValidation = 'WHEN_REQUIRED';
-        return new S3.S3Client(cfg);
+        return makeS3Client(buildClientConfig());
     },
     iam() {
         return new IAM.IAMClient(buildClientConfig());
@@ -155,6 +161,111 @@ export async function correctClockSkew(Bucket) {
     } catch (err) {
         // Non-fatal; presigned URLs may be slightly off if the clock is skewed.
         normalizeAwsError(err);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bucket check (the Settings dialog's status line under the bucket field)
+// ---------------------------------------------------------------------------
+//
+// What a browser can and cannot learn about a bucket. S3 adds the CORS header
+// (Access-Control-Allow-Origin) from the BUCKET's own CORS configuration, and
+// the browser hides any response without it. So:
+//   - exists, right region, CORS allows this origin -> 200 or a readable 403
+//     (error code included), so "found" and "found, but refused" are certain;
+//   - does not exist                -> S3 says 404, but with no bucket there is
+//                                      no CORS config, so JS sees a TypeError;
+//   - exists, wrong region          -> 301 without the CORS header -> TypeError;
+//   - exists, no CORS for this site -> preflight refused             -> TypeError.
+// The last three are indistinguishable from JS, so the result is "unreachable",
+// never "does not exist". It is still the answer that matters: Open bucket
+// cannot work in any of the three either.
+
+// The general purpose bucket naming rules, checked locally (no request).
+// https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html
+const RESERVED_BUCKET_PREFIXES = ['xn--', 'sthree-', 'amzn-s3-demo-'];
+const RESERVED_BUCKET_SUFFIXES = ['-s3alias', '--ol-s3', '.mrap', '--x-s3', '--table-s3'];
+
+// Returns null for a valid name (or an empty one: nothing to say yet), else a
+// short reason that reads after "Not a valid bucket name: ".
+export function bucketNameProblem(name) {
+    const n = String(name ?? '');
+    if (!n) return null;
+    if (n.length < 3 || n.length > 63) return 'it must be 3 to 63 characters long';
+    if (/[A-Z]/.test(n)) return 'it must be lowercase';
+    if (/[^a-z0-9.-]/.test(n)) return 'only lowercase letters, digits, dots and hyphens are allowed';
+    if (!/^[a-z0-9]/.test(n) || !/[a-z0-9]$/.test(n)) return 'it must start and end with a letter or digit';
+    if (n.includes('..')) return 'it must not contain two dots in a row';
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(n)) return 'it must not look like an IP address';
+    const prefix = RESERVED_BUCKET_PREFIXES.find((p) => n.startsWith(p));
+    if (prefix) return `the prefix "${prefix}" is reserved`;
+    const suffix = RESERVED_BUCKET_SUFFIXES.find((s) => n.endsWith(s));
+    if (suffix) return `the suffix "${suffix}" is reserved`;
+    return null;
+}
+
+// Error codes a readable 403 can carry. A readable 4xx proves the bucket
+// exists: the CORS header that made it readable came from its configuration.
+const REFUSED_CODES = new Set([
+    'AccessDenied', 'AllAccessDisabled', 'InvalidAccessKeyId', 'SignatureDoesNotMatch',
+    'ExpiredToken', 'InvalidToken', 'TokenRefreshRequired', 'RequestTimeTooSkewed',
+]);
+const WRONG_REGION_CODES = new Set(['PermanentRedirect', 'AuthorizationHeaderMalformed']);
+
+// Check a bucket with credentials that are NOT applied yet (the Settings form).
+// Builds a throwaway client, so awsState -- the session's region and
+// credentials -- is never touched. Sends one request, exactly the call
+// Open bucket starts with (ListObjects, the same prefix and delimiter, one key):
+// a policy that only allows a prefix answers the same here as it will there.
+// No retries, so a check costs one request and answers fast.
+//
+// Resolves to { state, code }:
+//   ok            - the bucket answered (region and credentials are right)
+//   refused       - it exists, but the credentials were refused; `code` says why
+//   unreachable   - nothing readable came back (see the comment above)
+//   missing       - S3 said NoSuchBucket in a readable form (not reachable via
+//                   CORS today; kept so the mapping is complete)
+//   wrong-region  - S3 named a different region in a readable form (likewise)
+//   invalid-name  - S3 rejected the name
+//   error         - anything else readable; `code` is S3's
+//   cancelled     - the caller aborted (the result must be ignored)
+//   skipped       - no credentials were given: nothing is ever sent unsigned
+export async function probeBucket({ bucket, region, credentials, prefix = '', delimiter = '', signal } = {}) {
+    if (!credentials || !credentials.accessKeyId || !credentials.secretAccessKey) {
+        return { state: 'skipped', code: '' };
+    }
+    const creds = {
+        accessKeyId: credentials.accessKeyId,
+        secretAccessKey: credentials.secretAccessKey,
+        ...(credentials.sessionToken ? { sessionToken: credentials.sessionToken } : {}),
+    };
+    const s3 = makeS3Client({
+        region: region || 'us-east-1',
+        credentials: creds,
+        systemClockOffset: _systemClockOffset,
+        maxAttempts: 1,
+    });
+    const input = { Bucket: bucket, MaxKeys: 1 };
+    if (prefix) input.Prefix = prefix;
+    if (delimiter) input.Delimiter = delimiter;
+    try {
+        await s3.send(new S3.ListObjectsCommand(input), { abortSignal: signal });
+        if (signal && signal.aborted) return { state: 'cancelled', code: '' };
+        return { state: 'ok', code: '' };
+    } catch (rawErr) {
+        if (signal && signal.aborted) return { state: 'cancelled', code: '' };
+        const err = normalizeAwsError(rawErr) || {};
+        const code = err.code || err.name || '';
+        if (code === 'AbortError') return { state: 'cancelled', code: '' };
+        const status = err.$metadata && err.$metadata.httpStatusCode;
+        // No HTTP status = the browser refused to show the response (CORS) or
+        // the request never completed. See the block comment above.
+        if (!status) return { state: 'unreachable', code: '' };
+        if (code === 'NoSuchBucket' || status === 404) return { state: 'missing', code };
+        if (WRONG_REGION_CODES.has(code) || status === 301) return { state: 'wrong-region', code };
+        if (code === 'InvalidBucketName') return { state: 'invalid-name', code };
+        if (REFUSED_CODES.has(code) || status === 403) return { state: 'refused', code };
+        return { state: 'error', code };
     }
 }
 
