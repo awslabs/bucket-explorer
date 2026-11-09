@@ -312,9 +312,7 @@ export default {
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
       <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content">
-          <form @submit.prevent="onSubmit">
-            <fieldset>
+        <form class="modal-content" @submit.prevent="onSubmit">
               <div class="modal-header">
                 <h5 class="modal-title"><i class="fa fa-cog be-title-icon" aria-hidden="true"></i>Settings</h5>
                 <button type="button" class="btn-close" aria-label="Close" @click="$emit('close')" v-if="state.view.active"></button>
@@ -456,9 +454,7 @@ export default {
                   <span v-if="!submitting">Open bucket</span><span v-else>Opening...</span>
                 </button>
               </div>
-            </fieldset>
-          </form>
-        </div>
+        </form>
       </div>
     </div>
     `,

@@ -84,7 +84,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 170 tests with Node's built-in runner. There is no browser and
+`npm test` runs 177 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -100,6 +100,7 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
 | `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path, and local paths relative to the folder being browsed |
 | `test/app-shell.test.mjs` | the sign-out control is always reachable while a bucket is open, and clears the credentials |
+| `test/modal-layout.test.mjs` | every dialog keeps its header and footer in view on a short window: scrollable, with header, body and footer directly inside `.modal-content` |
 | `test/settings-modal.test.mjs` | the Settings bucket check: nothing sent for an invalid name, incomplete credentials or MFA mode; one request per region + bucket + credentials combination; late answers dropped; what each result shows |
 | `test/theme.test.mjs` | light/dark theme: light by default, the stored choice is applied, unknown stored values never reach the page, a broken `localStorage` doesn't break the theme |
 
