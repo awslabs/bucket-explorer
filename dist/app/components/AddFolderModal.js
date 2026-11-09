@@ -42,9 +42,8 @@ export default {
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
-      <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-          <form @submit.prevent="onSubmit">
+      <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" @submit.prevent="onSubmit">
             <div class="modal-header">
               <h5 class="modal-title"><i class="fa fa-folder-plus be-title-icon" aria-hidden="true"></i>New folder</h5>
               <button type="button" class="btn-close" aria-label="Close" @click="$emit('close')"></button>
@@ -70,8 +69,7 @@ export default {
                 <i class="fa fa-folder-plus" aria-hidden="true"></i>&nbsp;<span v-if="!busy">Add folder</span><span v-else>Adding...</span>
               </button>
             </div>
-          </form>
-        </div>
+        </form>
       </div>
     </div>
     `,
