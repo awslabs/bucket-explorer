@@ -61,6 +61,7 @@ beforeEach(() => {
     fake.reset();
     Object.assign(state.settings, {
         auth: 'auth',
+        allowAccessKeys: true,
         region: 'eu-west-1',
         bucket: '',
         entered_bucket: 'my-bucket',
@@ -263,4 +264,27 @@ test('scheduleCheck debounces through setTimeout and runs the check when it fire
     await new Promise((r) => { setImmediate(r); });
     assert.equal(listCalls().length, 1, 'one request for the whole burst');
     assert.equal(vm.check.state, 'ok');
+});
+
+// ---------------------------------------------------------------------------
+// Long-term access keys hidden unless the deployment opts in
+// ---------------------------------------------------------------------------
+
+test('a hidden long-term access-key method sends nothing to check and blocks Open bucket', async () => {
+    state.settings.allowAccessKeys = false;
+    state.settings.auth = 'auth'; // the method the deployment has hidden
+    const vm = mountModal();
+
+    assert.equal(vm.checkCredentials, null, 'a disabled method signs no probe');
+    assert.equal(vm.canSubmit, false, 'and Open bucket is blocked');
+
+    await vm.runCheck();
+    assert.equal(listCalls().length, 0);
+});
+
+test('the auth option is gated on allowAccessKeys in the template', () => {
+    assert.match(
+        SettingsModal.template,
+        /<option value="auth" v-if="settings\.allowAccessKeys">/,
+    );
 });

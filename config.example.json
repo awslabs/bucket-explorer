@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy this file to config.json (gitignored) to enable the 'Sign in with OIDC' option in the Settings modal. With config.json absent, the OIDC option is hidden and the other sign-in methods still work: IAM access keys (optionally with MFA) and temporary STS credentials. There is no anonymous access.",
+  "_comment": "Copy this file to config.json (gitignored). With config.json absent, only temporary STS credentials (access key + secret + session token) are offered as a sign-in method; the long-term IAM access-key method (optionally with MFA) is hidden unless you set \"allow-access-keys\": true below; the \"Sign in with OIDC\" option needs both an \"idp\" and an \"aws\" block; and \"persist-session\" is honoured whenever this file exists (an \"idp\" block is no longer required for it). There is no anonymous access.",
   "idp": {
     "_comment": "OAuth 2.0 / OIDC endpoints of the identity provider. Any OIDC provider that supports Authorization Code + PKCE for public clients works (Cognito User Pools, Auth0, Okta, Microsoft Entra ID, Google, Keycloak, etc.). PKCE is required; no client secret is used. Note: AWS IAM Identity Center and SAML support out of scope for now.",
     "authorizeUrl": "https://YOUR-IDP/oauth2/authorize",
@@ -24,6 +24,8 @@
   },
   "_comment-role-selection": "Optional. Default false -> the single-role AssumeRoleWithWebIdentity path is used and app behavior is unchanged. Set true to enable the multi-role Cognito Identity Pool picker (see aws._comment-role-selection for the required fields).",
   "role-selection": false,
-  "_comment-persist": "When true, the temporary AWS credentials obtained after sign-in are cached in sessionStorage so a page reload does not require re-authentication. The cache is per-tab, cleared when the tab closes or on sign-out, and respects the credential expiry. Only session-token (STS) credentials are cached -- raw long-lived IAM keys are never stored. Default false.",
+  "_comment-allow-access-keys": "When true, the Settings modal offers the long-term IAM access-key sign-in method (optionally with MFA). Default false: long-term keys are not the preferred way to authenticate, so the method is hidden and only temporary STS credentials (and OIDC, when configured) are offered. This is a deployment default, not a security control -- it stops the app from offering long-term keys, it cannot stop someone using their keys elsewhere.",
+  "allow-access-keys": false,
+  "_comment-persist": "When true, the temporary AWS credentials obtained after sign-in are cached in sessionStorage so a page reload does not require re-authentication. The cache is per-tab, cleared when the tab closes or on sign-out, and respects the credential expiry. Only session-token (STS) credentials are cached -- raw long-lived IAM keys are never stored. Default false. Honoured whenever this file exists (no idp block required).",
   "persist-session": false
 }

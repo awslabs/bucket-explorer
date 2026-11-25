@@ -31,6 +31,8 @@ export const state = reactive({
         cred: { accessKeyId: '', secretAccessKey: '', sessionToken: '' },
         mfa: { use: 'no', code: '' },
         oidcEnabled: false,
+        // Deployment opt-in for long-term access keys; off unless exactly true.
+        allowAccessKeys: false,
         // config.json "role-selection": Cognito Identity Pool + role picker
         // instead of the single-role AssumeRoleWithWebIdentity path.
         roleSelection: false,
@@ -104,37 +106,55 @@ export async function loadOidcConfig() {
         const resp = await fetch('config.json', { cache: 'no-store' });
         if (!resp.ok) return;
         const cfg = await resp.json();
-        if (!cfg || !cfg.idp || !cfg.aws) return;
-        state.oidcConfig = cfg;
-        state.settings.oidcEnabled = true;
+        if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return;
+
+        // Read outside the idp/aws block so they work without OIDC.
+        // Non-boolean values count as false.
+        state.settings.allowAccessKeys = cfg['allow-access-keys'] === true;
         _persistSession = cfg['persist-session'] === true;
-        _roleSelection = cfg['role-selection'] === true;
-        state.settings.roleSelection = _roleSelection;
 
-        // Fail fast with a clear config error in Settings, not a cryptic one at sign-in.
-        const aws = cfg.aws || {};
-        _oidcConfigValid = true;
-        _oidcConfigError = null;
-        if (_roleSelection) {
-            if (!aws.identityPoolId || !aws.loginProviderKey) {
+        // The OIDC option is enabled only when both idp and aws are present.
+        if (cfg.idp && cfg.aws) {
+            state.oidcConfig = cfg;
+            state.settings.oidcEnabled = true;
+            _roleSelection = cfg['role-selection'] === true;
+            state.settings.roleSelection = _roleSelection;
+
+            // Fail fast with a clear config error in Settings, not a cryptic one at sign-in.
+            const aws = cfg.aws || {};
+            _oidcConfigValid = true;
+            _oidcConfigError = null;
+            if (_roleSelection) {
+                if (!aws.identityPoolId || !aws.loginProviderKey) {
+                    _oidcConfigValid = false;
+                    _oidcConfigError = 'OIDC config error: "role-selection" is enabled but '
+                        + '"aws.identityPoolId" and/or "aws.loginProviderKey" are missing from config.json.';
+                }
+            } else if (!aws.roleArn) {
                 _oidcConfigValid = false;
-                _oidcConfigError = 'OIDC config error: "role-selection" is enabled but '
-                    + '"aws.identityPoolId" and/or "aws.loginProviderKey" are missing from config.json.';
+                _oidcConfigError = 'OIDC config error: "aws.roleArn" is required in config.json '
+                    + '(or enable "role-selection" and provide identity pool settings).';
             }
-        } else if (!aws.roleArn) {
-            _oidcConfigValid = false;
-            _oidcConfigError = 'OIDC config error: "aws.roleArn" is required in config.json '
-                + '(or enable "role-selection" and provide identity pool settings).';
-        }
-        if (!_oidcConfigValid) {
-            state.oidc.error = _oidcConfigError;
-        }
+            if (!_oidcConfigValid) {
+                state.oidc.error = _oidcConfigError;
+            }
 
-        if (cfg.aws.region && !state.settings.region) {
-            state.settings.region = cfg.aws.region;
+            if (cfg.aws.region && !state.settings.region) {
+                state.settings.region = cfg.aws.region;
+            }
         }
     } catch {
-        // No config.json: the OIDC option stays hidden.
+        // No/invalid config.json: OIDC stays hidden, flags keep defaults.
+    } finally {
+        // Runs on every exit path, so a hidden 'auth' is never left selected.
+        enforceAuthMethod();
+    }
+}
+
+// Hidden 'auth' falls back to OIDC if enabled, else temporary credentials.
+function enforceAuthMethod() {
+    if (!state.settings.allowAccessKeys && state.settings.auth === 'auth') {
+        state.settings.auth = state.settings.oidcEnabled ? 'oidc' : 'temp';
     }
 }
 
@@ -286,6 +306,13 @@ let _skewCorrected = false;
 
 export async function applySettings() {
     const s = state.settings;
+
+    // Refuse here too: the UI hides the method, but no other path may apply raw keys.
+    if (s.auth === 'auth' && !s.allowAccessKeys) {
+        throw new Error('Long-term AWS access keys are disabled on this deployment '
+            + '(config.json "allow-access-keys").');
+    }
+
     s.bucket = s.selected_bucket || s.entered_bucket;
 
     // Remember manually entered buckets.
@@ -361,6 +388,8 @@ export function signOut() {
     awsState.update({ region: 'us-east-1', credentials: null });
     state.settings.cred = { accessKeyId: '', secretAccessKey: '', sessionToken: '' };
     state.settings.auth = 'auth';
+    // Fall back if long-term keys are disabled, so a hidden method is not left selected.
+    enforceAuthMethod();
     state.settings.bucket = '';
     state.settings.entered_bucket = '';
     state.settings.selected_bucket = state.settings.buckets[0] || '';
@@ -443,6 +472,9 @@ export async function restoreSession() {
     s.selected_bucket = blob.bucket;
     s.buckets = blob.buckets || [];
     s.auth = blob.auth || 'auth';
+    // Restored sessions hold session-token credentials, so a hidden 'auth' becomes 'temp'
+    // (never 'oidc': blob.oidc is false here).
+    if (s.auth === 'auth' && !s.allowAccessKeys) s.auth = 'temp';
     s.delimiter = blob.delimiter || '/';
     s.prefix = blob.prefix || '';
     s.cred = {

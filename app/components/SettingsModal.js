@@ -99,6 +99,8 @@ export default {
         // null while incomplete.
         checkCredentials() {
             const s = this.settings;
+            // Long-term keys disabled: nothing to check.
+            if (s.auth === 'auth' && !s.allowAccessKeys) return null;
             if (this.checkWaitsForMfa) return null;
             if (s.auth === 'oidc' && (!this.oidc.signedIn || this.oidc.busy || !s.cred.sessionToken)) return null;
             const { accessKeyId, secretAccessKey, sessionToken } = s.cred;
@@ -193,6 +195,8 @@ export default {
             // The only check result that blocks: a name S3 can never accept.
             // "Unreachable" stays advisory; Open bucket reports the real error.
             if (this.bucketNameIssue) return false;
+            // Long-term keys disabled and the method hidden, so never submit a stale 'auth'.
+            if (s.auth === 'auth' && !s.allowAccessKeys) return false;
             // OIDC: credentials obtained (session token present) and nothing in
             // flight -- in role-selection mode "signed in" precedes the role.
             if (s.auth === 'oidc') return this.oidc.signedIn && !!s.cred.sessionToken && !this.oidc.busy;
@@ -366,7 +370,7 @@ export default {
                     <div class="col-12">
                       <label class="form-label" for="st-auth">Method</label>
                       <select id="st-auth" class="form-select" v-model="settings.auth">
-                        <option value="auth">AWS access keys</option>
+                        <option value="auth" v-if="settings.allowAccessKeys">AWS access keys (long-term, not recommended)</option>
                         <option value="temp">Temporary credentials (access keys + session token)</option>
                         <option value="oidc" v-if="settings.oidcEnabled">Sign in with your identity provider (OIDC)</option>
                       </select>
