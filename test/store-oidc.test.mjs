@@ -200,12 +200,16 @@ test('without config.json OIDC stays hidden and sign-in reports it as not config
     }
 });
 
-test('a config.json missing the idp or aws section is ignored entirely', async () => {
-    const { env, store } = await setupStore({ config: { idp: idp() } }); // no aws
+test('a config.json missing the idp or aws section is ignored for OIDC, but its top-level flags are read', async () => {
+    const { env, store } = await setupStore({ config: { idp: idp(), 'allow-access-keys': true } }); // no aws
     try {
         assert.equal(store.state.settings.oidcEnabled, false);
         assert.equal(store.state.oidcConfig, null);
         assert.equal(store.state.oidc.error, null);
+        // The OIDC block is skipped, but allow-access-keys is still honoured,
+        // so the long-term access-key method stays selectable.
+        assert.equal(store.state.settings.allowAccessKeys, true);
+        assert.equal(store.state.settings.auth, 'auth');
     } finally {
         env.uninstall();
     }

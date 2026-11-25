@@ -40,9 +40,13 @@ It is a modernized fork/rewrite of the read-only upstream project
 
 Bucket Explorer supports three ways to authenticate (there is no anonymous mode):
 
-- **IAM access key + secret**, optionally protected by **MFA**.
+- **Sign in with OIDC** - OAuth 2.0 Authorization Code + PKCE, exchanged for temporary credentials via STS. See [OIDC sign-in](#oidc-sign-in). Shown only when a deployer-supplied `config.json` is present.
 - **Temporary STS credentials** (access key + secret + session token).
-- **Sign in with OIDC** - OAuth 2.0 Authorization Code + PKCE, exchanged for temporary credentials via STS. See [OIDC sign-in](#oidc-sign-in).
+- **Long-term IAM access key + secret**, optionally protected by **MFA**. Long-term access keys are **not the preferred way to authenticate** - AWS recommends identity federation and short-lived credentials over long-lived keys ([IAM security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices-use-cases.html): [use temporary credentials with federation](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#bp-users-federation-idp) and [update/avoid long-term access keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#update-access-keys)). This method is therefore **hidden by default** and only appears when the deployment's `config.json` sets `"allow-access-keys": true`.
+
+The `allow-access-keys` flag is a deployment default published in a public file, not a security control: it stops the app from offering long-term keys, but it cannot stop someone from using their keys with another client.
+
+**Where temporary credentials come from.** For the *Temporary STS credentials* method, obtain a session (access key + secret + session token) from the AWS CLI or the access portal: `aws sts get-session-token` for a short-lived session from an IAM user; `aws configure export-credentials` after `aws sso login`; or copy the three values from the IAM Identity Center access portal's **Command line or programmatic access** dialog.
 
 ## How it works
 
@@ -84,7 +88,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 177 tests with Node's built-in runner. There is no browser and
+`npm test` runs 188 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -96,6 +100,7 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/oidc-client.test.mjs` | the PKCE popup client: S256 challenge, no client secret, CSRF `state` and origin defenses |
 | `test/s3-service.test.mjs` | the AWS layer: client config, presigning (incl. the pinned click-to-open Content-Type), retry/backoff, delete batching, download strategies, object keys as local paths |
 | `test/store-oidc.test.mjs` | OIDC orchestration: config validation, role claims, role switching |
+| `test/store-access-keys.test.mjs` | the `allow-access-keys` opt-in: the flag is read with/without an idp block, non-boolean values count as false, the hidden `auth` method falls back to OIDC or temp, and `applySettings` refuses it |
 | `test/utils.test.mjs` | date/path/size helpers and drag-and-drop directory expansion |
 | `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
 | `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path, and local paths relative to the folder being browsed |
@@ -135,10 +140,12 @@ Copy the provided template to start:
 cp config.example.json config.json
 ```
 
-`config.json` controls two things: it enables the **Sign in with OIDC** option, and it turns on **session persistence** (`persist-session`), which applies to *all* auth modes - IAM keys, MFA, temporary credentials, and OIDC. Without `config.json`, the OIDC option is hidden, sessions are not persisted, and the other auth modes work unchanged. Nothing in `config.json` is a secret (the OIDC
+`config.json` controls three things: it enables the **Sign in with OIDC** option, it can reveal the **long-term IAM access-key** sign-in method (`allow-access-keys`, hidden by default), and it turns on **session persistence** (`persist-session`), which applies to *all* auth modes - IAM keys, MFA, temporary credentials, and OIDC. Without `config.json`, the OIDC and long-term access-key options are hidden, sessions are not persisted, and only temporary STS credentials are offered. Nothing in `config.json` is a secret (the OIDC
 client is public and uses PKCE - no client secret).
 
-The file is only read if it contains **both** an `idp` and an `aws` block, so enabling `persist-session` today also requires an `idp` section (which in turn surfaces the OIDC option).
+The **Sign in with OIDC** option still requires **both** an `idp` and an `aws` block. The top-level flags (`allow-access-keys`, `persist-session`, `role-selection`) are read whenever `config.json` exists, so `persist-session` and `allow-access-keys` no longer need an `idp` section.
+
+> **Upgrading from an earlier version.** Two behaviors changed. A deployment with **no `config.json`** used to offer the long-term IAM access-key method (with MFA); it no longer does - to keep offering it, add a `config.json` with `"allow-access-keys": true`. And `"persist-session": true` set in a `config.json` that had no `idp` block used to be silently ignored; it is now honoured whenever the file exists.
 
 **Single-role OIDC (default)** - the app assumes one IAM role via STS
 `AssumeRoleWithWebIdentity`:
@@ -185,8 +192,8 @@ through a Cognito Identity Pool and shows a role picker;
 }
 ```
 
-- `persist-session: true` caches the active temporary (session-token)
-  credentials + view state in `sessionStorage` so a page reload skips
+- `allow-access-keys: true` reveals the long-term IAM access-key sign-in method (optionally with MFA) in Settings. Default `false`: the method is hidden and only temporary STS credentials (and OIDC, when configured) are offered. Long-term keys are not the preferred way to authenticate; see [Authentication](#authentication). The flag is a deployment default, not a security control.
+- `persist-session: true` caches the active temporary (session-token) credentials + view state in `sessionStorage` so a page reload skips
   re-authentication. It applies to every auth mode that yields session-token credentials: MFA and temporary STS directly, IAM keys once they're exchanged for STS credentials, and OIDC. Per-tab, cleared on tab close and sign-out, and gated by credential expiry. Raw long-lived IAM keys are never persisted. (Sign out itself is always available while a bucket is open, whether or not sessions are persisted.)
 - `role-selection: true` switches the OIDC path to a **Cognito Identity Pool** flow with a role picker (default `false` keeps the single-role behavior above). See [Role selection](#role-selection-multi-role). When enabled, `aws.roleArn`/`aws.durationSeconds` are ignored and `aws.identityPoolId`, `aws.identityPoolRegion`, and `aws.loginProviderKey` are required instead - the app fails fast with a clear message if they're missing (and, in the default mode, if `aws.roleArn` is missing).
 - `idp.identityProvider` (optional, either mode) is sent as the hosted UI's `identity_provider` parameter, so the sign-in popup skips the IdP chooser and goes straight to that upstream provider (e.g. a Cognito User Pool federated to Entra ID). Omit it to show the chooser as-is.
@@ -242,7 +249,7 @@ so `durationSeconds` does not apply in this mode.
 
 ## Deployment
 
-**No build required.** A ready-to-deploy `dist/` is committed to the repo (the AWS SDK is pre-bundled, the browser libraries are vendored, and the app has no build step), so you can deploy without Node - just upload the contents of `dist/`. Add a `config.json` next to `index.html` if you want OIDC sign-in or session persistence. Rebuild any time with `npm run build`. Every asset is served from your own origin, so the app needs no outbound internet access and no CDN origin in a CSP or egress allowlist. It's a static site, so any of these work:
+**No build required.** A ready-to-deploy `dist/` is committed to the repo (the AWS SDK is pre-bundled, the browser libraries are vendored, and the app has no build step), so you can deploy without Node - just upload the contents of `dist/`. Add a `config.json` next to `index.html` if you want OIDC sign-in, session persistence, or the long-term IAM access-key sign-in method. Rebuild any time with `npm run build`. Every asset is served from your own origin, so the app needs no outbound internet access and no CDN origin in a CSP or egress allowlist. It's a static site, so any of these work:
 
 - **S3 static hosting.** Upload `dist/` to an S3 bucket and serve it (S3 website hosting or the REST endpoint). Note this *hosting* bucket is separate from the bucket you browse with the tool.
 - **S3 + CloudFront with OAC (recommended).** Keep the hosting bucket

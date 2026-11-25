@@ -46,7 +46,8 @@ function idpConfig() {
     };
 }
 
-// config.json for the default single-role path.
+// config.json for the default single-role path. allow-access-keys is on so the
+// IAM access-key tests below (auth === 'auth') pass the applySettings guard.
 function singleRoleConfig({ persist = true } = {}) {
     return {
         idp: idpConfig(),
@@ -55,6 +56,7 @@ function singleRoleConfig({ persist = true } = {}) {
             roleArn: ARN_READONLY,
             durationSeconds: 3600,
         },
+        'allow-access-keys': true,
         'persist-session': persist,
     };
 }
