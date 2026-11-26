@@ -13,9 +13,7 @@ It is a modernized fork/rewrite of the read-only upstream project
 > bucket browsing has been removed - you always authenticate (IAM keys,
 > temporary credentials, or OIDC). Keep your buckets private and grant access through IAM.
 
-![Main view](screenshots/explorer-main-private.png)
-
-*Screenshot of an earlier version; the current UI is restyled (see [Screenshots](#screenshots)).*
+![Main view](screenshots/bucket-explorer-main-private.png)
 
 ## Features
 
@@ -363,26 +361,13 @@ operating system:
 
 ## Screenshots
 
-> The screenshots below predate the current look (they show the original
-> blue header and bordered table). The layout and workflow are the same;
-> the chrome, the Settings dialog and the light/dark theme are not pictured
-> yet.
+Folder View:
 
-Folder view:
+![Folder View](screenshots/bucket-explorer-folder.png)
 
-![Folder view](screenshots/explorer-folder.png)
+Folder Object View:
 
-Flat object list:
-
-![Flat object list](screenshots/explorer-bucket.png)
-
-Upload:
-
-![Upload](screenshots/explorer-upload.png)
-
-Bucket information (CORS + policy):
-
-![Bucket information](screenshots/explorer-info.png)
+![Folder Object View](screenshots/bucket-explorer-bucket.png)
 
 ## Limitations
 
