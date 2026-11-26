@@ -19,7 +19,7 @@ It is a modernized fork/rewrite of the read-only upstream project
 
 ## Features
 
-- **Browse** a bucket folder-by-folder (delimiter `/`) or as a flat object list.
+- **Browse** a bucket folder-by-folder (delimiter `/`) or as a flat object list. The flat list shows real objects only: the zero-byte folder placeholders that *Create folder* leaves are hidden (they still appear as folders in folder view, and the object count excludes them).
 - **Upload** individual files or **whole folders** - drag-and-drop, a file picker, or a dedicated folder picker (directory structure preserved as key prefixes). Large files use multipart uploads with per-file progress and cancel.
 - **Download** selected objects/folders:
   - Chromium browsers stream straight to a folder you choose (File System Access API), handling very large files. Paths are **relative to the folder you're browsing**: downloading `cat.png` from inside `photos/2026/` gives you `cat.png`, and a selected sub-folder keeps its structure below that. The download **fails closed per file**: names that already exist in that folder and hidden files or folders (names starting with a dot) are skipped unless you tick the matching option, unsafe names (`..`, reserved device names, control characters) are refused, and the list flags what will be skipped before you pick the folder. See [Downloading into a local folder](#downloading-into-a-local-folder).
@@ -88,7 +88,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 188 tests with Node's built-in runner. There is no browser and
+`npm test` runs 192 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -128,7 +128,7 @@ Under the bucket field, Settings tells you whether the region, bucket and creden
 ### Around the page
 
 - **Top bar:** the bucket you're in, then the toolbar - new folder, upload files, upload folder, info, refresh, settings, sign out - and the light/dark toggle at the far right. The **Download** and **Delete** buttons appear once you tick at least one row and show how many rows are selected. When the session has an expiry, a countdown pill sits in front of the toolbar.
-- **Path bar:** the breadcrumb (click any segment to jump up), a *Hide folders* switch, and the object count.
+- **Path bar:** the breadcrumb (click any segment to jump up), a *Hide folders* switch (folder view only; flat view already hides the zero-byte folder placeholders), and the object count.
 - **Table:** click a folder to enter it, click an object to open it, tick the checkbox to select it. Folders are bold; objects get an icon from their extension. Drop files anywhere on the page to upload them into the current folder.
 
 ## Configuration

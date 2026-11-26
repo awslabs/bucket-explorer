@@ -434,13 +434,13 @@ export default {
 
                 <section class="be-form-section">
                   <h6 class="be-form-heading"><i class="fa fa-sliders" aria-hidden="true"></i>View</h6>
-                  <p class="be-form-hint">Browse folder by folder, or list the whole bucket flat.</p>
+                  <p class="be-form-hint">Browse folder by folder, or list every object flat (folder placeholders hidden).</p>
                   <div class="row g-3">
                     <div class="col-md-6">
                       <label class="form-label" for="st-view">Initial view</label>
                       <select id="st-view" class="form-select" v-model="settings.delimiter">
                         <option value="/">Folders (one level at a time)</option>
-                        <option value="">Flat (every object in the bucket)</option>
+                        <option value="">Flat (all objects, no folders)</option>
                       </select>
                     </div>
                     <div class="col-md-6">
