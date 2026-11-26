@@ -599,6 +599,7 @@ export async function refresh() {
 
             for (const value of contents) {
                 if (value.Key === data.Prefix) continue; // skip the folder placeholder itself
+                if (s.delimiter === '' && isfolder(value.Key)) continue; // flat view: real objects only
                 state.view.objects.push({
                     key: value.Key,
                     isFolder: isfolder(value.Key),
