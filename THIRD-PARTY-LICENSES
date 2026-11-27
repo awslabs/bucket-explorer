@@ -32,140 +32,90 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
 ================================================================================
 
 --------------------------------------------------------------------------------
-1.1 Packages (37)
+1.1 Packages (26)
 --------------------------------------------------------------------------------
 
-* @aws-crypto/crc32 @ 5.2.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/crc32
-
-* @aws-crypto/crc32c @ 5.2.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/crc32c
-
-* @aws-crypto/sha1-browser @ 5.2.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/sha1-browser
-
-* @aws-crypto/sha256-browser @ 5.2.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/sha256-browser
-
-* @aws-crypto/sha256-js @ 5.2.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/sha256-js
-
-* @aws-crypto/supports-web-crypto @ 5.2.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/supports-web-crypto
-
-* @aws-crypto/util @ 5.2.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-crypto-helpers/tree/master/packages/util
-
-* @aws-sdk/checksums @ 3.1000.5
+* @aws-sdk/checksums @ 3.1002.7
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/checksums
 
-* @aws-sdk/client-cognito-identity @ 3.1068.0
+* @aws-sdk/client-cognito-identity @ 3.1178.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-cognito-identity
 
-* @aws-sdk/client-iam @ 3.1068.0
+* @aws-sdk/client-iam @ 3.1178.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-iam
 
-* @aws-sdk/client-s3 @ 3.1068.0
+* @aws-sdk/client-s3 @ 3.1178.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-s3
 
-* @aws-sdk/client-sts @ 3.1068.0
+* @aws-sdk/client-sts @ 3.1178.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-sts
 
-* @aws-sdk/core @ 3.974.20
+* @aws-sdk/core @ 3.981.2
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/core
 
-* @aws-sdk/lib-storage @ 3.1068.0
+* @aws-sdk/lib-storage @ 3.1178.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/lib/lib-storage
 
-* @aws-sdk/middleware-flexible-checksums @ 3.974.30
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/middleware-flexible-checksums
-
-* @aws-sdk/middleware-sdk-s3 @ 3.972.51
+* @aws-sdk/middleware-sdk-s3 @ 3.972.92
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/middleware-sdk-s3
 
-* @aws-sdk/s3-request-presigner @ 3.1068.0
+* @aws-sdk/s3-request-presigner @ 3.1178.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/s3-request-presigner
 
-* @aws-sdk/signature-v4-multi-region @ 3.996.34
+* @aws-sdk/signature-v4-multi-region @ 3.996.52
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/signature-v4-multi-region
 
-* @aws-sdk/util-locate-window @ 3.965.5
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/util-locate-window
-
-* @aws-sdk/xml-builder @ 3.972.29
+* @aws-sdk/xml-builder @ 3.972.43
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/xml-builder
 
-* @smithy/core @ 3.24.7
+* @smithy/core @ 3.41.1
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/core
 
-* @smithy/fetch-http-handler @ 5.4.7
+* @smithy/fetch-http-handler @ 5.8.1
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/fetch-http-handler
 
-* @smithy/signature-v4 @ 5.4.7
+* @smithy/signature-v4 @ 5.7.5
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/signature-v4
 
-* @smithy/types @ 4.14.4
+* @smithy/types @ 4.20.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/types
-
-* @smithy/util-utf8 @ 2.3.0
-  License:   Apache-2.0
-  Copyright: Amazon.com, Inc. or its affiliates
-  Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/util-utf8
 
 * base64-js @ 1.5.1
   License:   MIT
   Copyright: Copyright (c) 2014 Jameson Little
   Homepage:  https://github.com/beatgammit/base64-js
 
-* bowser @ 2.14.1
+* bowser @ 2.15.1
   License:   MIT
   Copyright: Copyright 2015 Dustin Diaz
   Homepage:  https://github.com/bowser-js/bowser
@@ -210,11 +160,6 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Copyright Node.js contributors. All rights reserved.
   Homepage:  https://github.com/nodejs/string_decoder
 
-* tslib @ 2.8.1
-  License:   0BSD
-  Copyright: Copyright (c) Microsoft Corporation
-  Homepage:  https://www.typescriptlang.org/
-
 * util-deprecate @ 1.0.2
   License:   MIT
   Copyright: Copyright (c) 2014 Nathan Rajlich
@@ -230,16 +175,11 @@ Apache License, Version 2.0
 The following bundled packages are licensed under the Apache License, Version
 2.0:
 
-  @aws-crypto/crc32, @aws-crypto/crc32c, @aws-crypto/sha1-browser,
-  @aws-crypto/sha256-browser, @aws-crypto/sha256-js,
-  @aws-crypto/supports-web-crypto, @aws-crypto/util, @aws-sdk/checksums,
-  @aws-sdk/client-cognito-identity, @aws-sdk/client-iam, @aws-sdk/client-s3,
-  @aws-sdk/client-sts, @aws-sdk/core, @aws-sdk/lib-storage,
-  @aws-sdk/middleware-flexible-checksums,
+  @aws-sdk/checksums, @aws-sdk/client-cognito-identity, @aws-sdk/client-iam,
+  @aws-sdk/client-s3, @aws-sdk/client-sts, @aws-sdk/core, @aws-sdk/lib-storage,
   @aws-sdk/middleware-sdk-s3, @aws-sdk/s3-request-presigner,
-  @aws-sdk/signature-v4-multi-region, @aws-sdk/util-locate-window,
-  @aws-sdk/xml-builder, @smithy/core, @smithy/fetch-http-handler,
-  @smithy/signature-v4, @smithy/types, @smithy/util-utf8
+  @aws-sdk/signature-v4-multi-region, @aws-sdk/xml-builder, @smithy/core,
+  @smithy/fetch-http-handler, @smithy/signature-v4, @smithy/types
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
@@ -320,22 +260,6 @@ Applies to: inherits (Copyright (c) Isaac Z. Schlueter).
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
 and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-
---------------------------------------------------------------------------------
-BSD Zero Clause License (0BSD)
---------------------------------------------------------------------------------
-Applies to: tslib (Copyright (c) Microsoft Corporation).
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted.
 
 THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
 REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
