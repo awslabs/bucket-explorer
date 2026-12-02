@@ -315,6 +315,40 @@ function presignGet(params, expiresIn) {
     return S3Presigner.getSignedUrl(s3, new S3.GetObjectCommand(params), { expiresIn });
 }
 
+// ---------------------------------------------------------------------------
+// Object URLs (pure, no request)
+// ---------------------------------------------------------------------------
+
+// Percent-encode a key per segment, like the SDK's extendedEncodeURIComponent
+// (also escapes ! ' ( ) *).
+export function encodeKeyForUrl(key) {
+    return String(key)
+        .split('/')
+        .map((seg) => encodeURIComponent(seg).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
+        .join('/');
+}
+
+// Regional S3 endpoint host; China regions take the .com.cn suffix.
+export function s3EndpointHost(region) {
+    const r = region || 'us-east-1';
+    return String(r).startsWith('cn-') ? `s3.${r}.amazonaws.com.cn` : `s3.${r}.amazonaws.com`;
+}
+
+// Public https URL of an object. Dotted bucket names use path-style (the
+// virtual-hosted TLS wildcard fails); region defaults to the session region.
+export function objectUrl(bucket, key, region = awsState.getRegion()) {
+    const host = s3EndpointHost(region);
+    const encodedKey = encodeKeyForUrl(key);
+    return String(bucket).includes('.')
+        ? `https://${host}/${bucket}/${encodedKey}`
+        : `https://${bucket}.${host}/${encodedKey}`;
+}
+
+// s3:// URI for a key; the key is left unencoded.
+export function s3Uri(bucket, key) {
+    return `s3://${bucket}/${key}`;
+}
+
 // Bucket info: policy + CORS (each may legitimately not exist).
 export async function getBucketPolicy(Bucket) {
     const s3 = awsState.s3();
