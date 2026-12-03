@@ -1499,3 +1499,69 @@ test('streamObjectToWritable falls back to a buffered write without a streaming 
         env.uninstall();
     }
 });
+
+// ---------------------------------------------------------------------------
+// Object URL helpers (copy-to-clipboard; pure, no request)
+// ---------------------------------------------------------------------------
+
+test('encodeKeyForUrl encodes each segment and the five extra characters, keeping slashes', async () => {
+    const { svc, env } = await setup();
+    try {
+        assert.equal(svc.encodeKeyForUrl('plain.txt'), 'plain.txt');
+        assert.equal(svc.encodeKeyForUrl('a/b/c.txt'), 'a/b/c.txt');
+        assert.equal(svc.encodeKeyForUrl('a b#c?d+e&f=g'), 'a%20b%23c%3Fd%2Be%26f%3Dg');
+        assert.equal(svc.encodeKeyForUrl('über.txt'), '%C3%BCber.txt');
+        assert.equal(svc.encodeKeyForUrl("!'()*"), '%21%27%28%29%2A');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('s3EndpointHost switches to .com.cn for China regions', async () => {
+    const { svc, env } = await setup();
+    try {
+        assert.equal(svc.s3EndpointHost('us-east-1'), 's3.us-east-1.amazonaws.com');
+        assert.equal(svc.s3EndpointHost('cn-northwest-1'), 's3.cn-northwest-1.amazonaws.com.cn');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('objectUrl is virtual-hosted by default and path-style for dotted buckets', async () => {
+    const { svc, env } = await setup();
+    try {
+        assert.equal(
+            svc.objectUrl('my-bucket', 'a/b c.txt', 'us-east-1'),
+            'https://my-bucket.s3.us-east-1.amazonaws.com/a/b%20c.txt',
+        );
+        assert.equal(
+            svc.objectUrl('my.dotted.bucket', 'k.txt', 'eu-west-1'),
+            'https://s3.eu-west-1.amazonaws.com/my.dotted.bucket/k.txt',
+        );
+        assert.equal(
+            svc.objectUrl('cn-bucket', 'k.txt', 'cn-north-1'),
+            'https://cn-bucket.s3.cn-north-1.amazonaws.com.cn/k.txt',
+        );
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('objectUrl defaults the region to the active session region', async () => {
+    const { svc, env } = await setup();
+    try {
+        // setup() set the session region to eu-central-1.
+        assert.equal(svc.objectUrl('b', 'k'), 'https://b.s3.eu-central-1.amazonaws.com/k');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('s3Uri keeps the key raw', async () => {
+    const { svc, env } = await setup();
+    try {
+        assert.equal(svc.s3Uri('my-bucket', 'a/b c#d.txt'), 's3://my-bucket/a/b c#d.txt');
+    } finally {
+        env.uninstall();
+    }
+});

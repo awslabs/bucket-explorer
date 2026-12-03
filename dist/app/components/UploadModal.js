@@ -5,7 +5,9 @@
 // per-file progress, allow cancel.
 
 import { state, refresh } from '../store.js';
-import { uploadFile, bytesToSize, normalizeAwsError } from '../s3-service.js';
+import {
+    uploadFile, bytesToSize, normalizeAwsError, objectUrl, s3Uri,
+} from '../s3-service.js';
 
 export default {
     props: { show: { type: Boolean, default: false } },
@@ -13,11 +15,31 @@ export default {
     data() {
         return {
             rows: [], uploading: false, completed: false, activeUploads: [],
+            allCopied: false, foldersCopied: false,
         };
     },
     computed: {
         prefix() { return state.view.prefix || ''; },
         title() { return `${state.view.bucket}/${this.prefix}`; },
+        // navigator.clipboard is absent over plain http; the copy controls
+        // render disabled there rather than silently failing.
+        clipboardAvailable() {
+            return typeof navigator !== 'undefined' && !!(navigator.clipboard && navigator.clipboard.writeText);
+        },
+        doneRows() { return this.rows.filter((r) => r.status === 'done'); },
+        // Only done rows with a "/" in their relative path belong to a folder;
+        // a flat file in a mixed batch never yields a folder URI.
+        folderNames() {
+            const seen = new Set();
+            const out = [];
+            for (const r of this.doneRows) {
+                const fp = r.file && r.file.fullPath;
+                if (typeof fp !== 'string' || !fp.includes('/')) continue;
+                const top = fp.split('/')[0];
+                if (top && !seen.has(top)) { seen.add(top); out.push(top); }
+            }
+            return out;
+        },
         // Remaining ms on the active session (null when it has no expiry).
         sessionRemainingMs() {
             if (!state.sessionExpiresAt) return null;
@@ -53,10 +75,15 @@ export default {
                 percent: 0,
                 status: '', // '', 'done', 'error', 'cancelled'
                 message: '',
+                key: '', // the exact uploaded key, set in onUpload
+                copyState: '', // '', 'ok', 'err' (per-row copy feedback)
+                copyMsg: '',
             }));
             this.uploading = false;
             this.activeUploads = [];
             this.completed = false;
+            this.allCopied = false;
+            this.foldersCopied = false;
         },
         async onUpload() {
             if (this.uploading || this.completed || !this.rows.length) return;
@@ -68,6 +95,7 @@ export default {
 
             await Promise.all(this.rows.map(async (row) => {
                 const key = (prefix || '') + (row.file.fullPath ? row.file.fullPath : row.file.name);
+                row.key = key;
                 const handle = uploadFile({
                     Bucket: bucket,
                     Key: key,
@@ -116,6 +144,47 @@ export default {
             if (row.status === 'cancelled') return 'bg-warning';
             return '';
         },
+        rowCopyIcon(row) {
+            if (row.copyState === 'ok') return 'fa-check text-success';
+            if (row.copyState === 'err') return 'fa-exclamation-triangle text-warning';
+            return 'fa-link';
+        },
+        rowCopyTitle(row) {
+            if (!this.clipboardAvailable) return 'Copying needs HTTPS';
+            if (row.copyState === 'err') return row.copyMsg || 'Copy failed';
+            return 'Copy URL';
+        },
+        // The icon flips to a tick (or warning) for 1500 ms, then reverts.
+        flashRow(row, nextState, message = '') {
+            row.copyState = nextState;
+            row.copyMsg = message;
+            setTimeout(() => { row.copyState = ''; row.copyMsg = ''; }, 1500);
+        },
+        async copyRowUrl(row) {
+            try {
+                await navigator.clipboard.writeText(objectUrl(state.view.bucket, row.key));
+                this.flashRow(row, 'ok');
+            } catch (err) {
+                this.flashRow(row, 'err', (err && err.message) || 'Copy failed');
+            }
+        },
+        async copyAllUrls() {
+            const text = this.doneRows.map((r) => objectUrl(state.view.bucket, r.key)).join('\n');
+            try {
+                await navigator.clipboard.writeText(text);
+                this.allCopied = true;
+                setTimeout(() => { this.allCopied = false; }, 1500);
+            } catch { /* ignore */ }
+        },
+        async copyFolderUris() {
+            const prefix = this.prefix;
+            const text = this.folderNames.map((f) => s3Uri(state.view.bucket, `${prefix}${f}/`)).join('\n');
+            try {
+                await navigator.clipboard.writeText(text);
+                this.foldersCopied = true;
+                setTimeout(() => { this.foldersCopied = false; }, 1500);
+            } catch { /* ignore */ }
+        },
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
@@ -133,12 +202,20 @@ export default {
             <table class="table table-hover align-middle be-table be-table-compact">
               <thead>
                 <tr>
+                  <th class="col-fixed"><span class="visually-hidden">Copy URL</span></th>
                   <th class="col-fixed">#</th><th class="col-key">Filename</th><th class="col-fixed">Type</th>
                   <th class="col-fixed">Size</th><th style="width:220px;">Progress</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(row, i) in rows" :key="i">
+                  <td class="col-fixed">
+                    <button v-if="row.status === 'done'" type="button" class="btn btn-link btn-sm p-0 be-copy-url"
+                            @click.stop="copyRowUrl(row)" :disabled="!clipboardAvailable"
+                            :title="rowCopyTitle(row)" :aria-label="'Copy URL of ' + row.name">
+                      <i class="fa" :class="rowCopyIcon(row)" aria-hidden="true"></i>
+                    </button>
+                  </td>
                   <td class="col-fixed">{{ i + 1 }}</td>
                   <td class="col-key">{{ row.name }}</td>
                   <td class="col-fixed">{{ row.type }}</td>
@@ -155,6 +232,22 @@ export default {
             </table>
           </div>
           <div class="modal-footer">
+            <div v-if="completed && doneRows.length" class="me-auto">
+              <button type="button" class="btn btn-outline-secondary btn-sm be-copy-urls"
+                      @click="copyAllUrls" :disabled="!clipboardAvailable"
+                      :title="clipboardAvailable ? '' : 'Copying needs HTTPS'">
+                <i class="fa fa-link" aria-hidden="true"></i>&nbsp;
+                <span v-if="allCopied">Copied {{ doneRows.length }} URLs</span>
+                <span v-else>Copy URLs ({{ doneRows.length }})</span>
+              </button>
+              <button v-if="folderNames.length" type="button" class="btn btn-outline-secondary btn-sm ms-2 be-copy-folder-uris"
+                      @click="copyFolderUris" :disabled="!clipboardAvailable"
+                      :title="clipboardAvailable ? '' : 'Copying needs HTTPS'">
+                <i class="fa fa-link" aria-hidden="true"></i>&nbsp;
+                <span v-if="foldersCopied">Copied {{ folderNames.length }} URIs</span>
+                <span v-else>Copy folder URIs ({{ folderNames.length }})</span>
+              </button>
+            </div>
             <button type="button" class="btn btn-secondary" @click="onCancel">
               {{ uploading ? 'Cancel' : 'Close' }}
             </button>
