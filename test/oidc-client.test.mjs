@@ -77,14 +77,15 @@ function routeToken(env, { status = 200, body } = {}) {
     return idToken;
 }
 
-// signInPopup awaits the SHA-256 digest before opening the popup, so the
-// popup appears a few microtasks after the call. Poll on setImmediate.
+// signInPopup awaits crypto.subtle.digest (libuv threadpool) before opening the
+// popup, so the tick count varies with load. Poll on setImmediate, bounded by time.
 async function waitForPopup(env) {
-    for (let i = 0; i < 100; i++) {
-        if (env.openedWindows.length > 0) return env.openedWindows.at(-1);
+    const deadline = performance.now() + 2000;
+    while (env.openedWindows.length === 0) {
+        if (performance.now() > deadline) throw new Error('popup was never opened');
         await new Promise((resolve) => setImmediate(resolve));
     }
-    throw new Error('popup was never opened');
+    return env.openedWindows.at(-1);
 }
 
 // Start a sign-in and wait until the authorize popup is open (at which point

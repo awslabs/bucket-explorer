@@ -50,7 +50,7 @@ GitHub provides additional document on [forking a repository](https://help.githu
 
 ## Development
 
-You need [Node.js](https://nodejs.org/) `^20.19`, `^22.13` or `>=24`. From the repository root:
+You need [Node.js](https://nodejs.org/) `^22.13` or `>=24`. From the repository root:
 
 ```bash
 npm install            # once

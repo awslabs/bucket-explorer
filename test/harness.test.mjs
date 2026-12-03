@@ -152,11 +152,17 @@ test('harness: fastTimers makes backoff sleeps instant', async () => {
 });
 
 test('harness: uninstall removes the globals it installed', async () => {
+    // Node 25+ ships a real sessionStorage global, so expect the pre-install state back.
+    const hadStorage = Object.hasOwn(globalThis, 'sessionStorage');
+    const storageBefore = globalThis.sessionStorage;
     const env = installBrowserEnv({});
     assert.equal(typeof globalThis.window, 'object');
+    assert.equal(globalThis.sessionStorage, env.sessionStorage);
     env.uninstall();
     assert.equal(typeof globalThis.window, 'undefined');
-    assert.equal(typeof globalThis.sessionStorage, 'undefined');
+    assert.equal(Object.hasOwn(globalThis, 'sessionStorage'), hadStorage);
+    assert.equal(globalThis.sessionStorage, storageBefore);
+    assert.notEqual(globalThis.sessionStorage, env.sessionStorage);
 });
 
 test('harness: window message events dispatch with an origin and can be removed', async () => {
