@@ -16,7 +16,7 @@ export const VENDORED_LIBS = [
         key: 'vue',
         title: 'Vue',
         npmPackage: 'vue',
-        version: '3.5.44',
+        version: '3.5.46',
         licenseSummary: 'MIT',
         copyright: 'Copyright (c) 2013-present, Yuxi (Evan) You and Vue contributors',
         homepage: 'https://github.com/vuejs/core',
