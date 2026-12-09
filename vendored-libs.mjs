@@ -30,9 +30,9 @@ export const VENDORED_LIBS = [
         key: 'bootstrap',
         title: 'Bootstrap',
         npmPackage: 'bootstrap',
-        version: '5.3.3',
+        version: '5.3.9',
         licenseSummary: 'MIT',
-        copyright: 'Copyright (c) 2011-2024 The Bootstrap Authors',
+        copyright: 'Copyright (c) 2011-2026 The Bootstrap Authors',
         homepage: 'https://github.com/twbs/bootstrap',
         loadedVia: '<link> -> vendor/bootstrap.min.css',
         // CSS only; the modals are driven by Vue, not Bootstrap's JS.
