@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@fortawesome/fontawesome-free": "6.7.2",
+    "@fortawesome/fontawesome-free": "7.3.1",
     "bootstrap": "5.3.9",
     "esbuild": "0.28.2",
     "eslint": "^10.16.0",
