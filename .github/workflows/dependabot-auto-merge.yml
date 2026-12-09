@@ -1,0 +1,79 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    # Dependabot's own events only; a push by anyone else loses the approval through the dismiss-stale rule.
+    if: >-
+      github.repository == 'awslabs/bucket-explorer' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Approve and enable auto-merge for an in-scope update
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice::Left for a person: $1"; exit 0; }
+
+          # A re-run replays its old event, so act only while the head is still the commit checked here.
+          ok=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.head.sha == $ENV.HEAD_SHA
+            and .state == "open" and .base.ref == "main"
+            and .user.login == "dependabot[bot]" and .head.repo.full_name == $ENV.GH_REPO
+            and .commits == 1 and .changed_files >= 1 and .changed_files <= 2')
+          [ "$ok" = true ] || skip "not a single-commit Dependabot pull request at $HEAD_SHA into main"
+
+          ref=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.head.ref')
+          case "$ref" in
+            # These bumps change the committed bundle, so a person rebuilds vendor/ and dist/.
+            dependabot/npm_and_yarn/aws-sdk-* | dependabot/npm_and_yarn/aws-sdk/* | \
+            dependabot/npm_and_yarn/vue-* | \
+            dependabot/npm_and_yarn/bootstrap-* | dependabot/npm_and_yarn/fortawesome/*)
+              skip "$ref changes the committed bundle" ;;
+            dependabot/npm_and_yarn/*) ;;
+            *) skip "$ref is not an npm update" ;;
+          esac
+
+          other=$(gh api "repos/$GH_REPO/pulls/$PR/files" \
+            --jq '[.[].filename | select(. != "package.json" and . != "package-lock.json")] | length')
+          [ "$other" = 0 ] || skip "it changes files other than package.json and package-lock.json"
+
+          # Author emails can be forged; GitHub's own web-flow signature cannot.
+          signed=$(gh api "repos/$GH_REPO/pulls/$PR/commits" --jq 'length == 1 and (.[0] | .sha == $ENV.HEAD_SHA
+            and .author.login == "dependabot[bot]" and .committer.login == "web-flow"
+            and .commit.verification.verified == true)')
+          [ "$signed" = true ] || skip "the head commit is not a GitHub-signed Dependabot commit"
+
+          # Arm first: GitHub only accepts auto-merge while the pull request is still blocked.
+          armed=$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$armed" != true ]; then
+            gh pr merge "$PR" --auto --merge --match-head-commit "$HEAD_SHA"
+          fi
+
+          approved=$(gh api "repos/$GH_REPO/pulls/$PR/reviews?per_page=100" --jq '[.[]
+            | select(.user.login == "github-actions[bot]" and .state == "APPROVED" and .commit_id == $ENV.HEAD_SHA)]
+            | length')
+          if [ "$approved" = 0 ]; then
+            # A commit pushed during this run must not get the approval meant for HEAD_SHA.
+            still=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.head.sha == $ENV.HEAD_SHA and .commits == 1')
+            [ "$still" = true ] || skip "the pull request changed during this run"
+            gh api -X POST "repos/$GH_REPO/pulls/$PR/reviews" -f commit_id="$HEAD_SHA" -f event=APPROVE >/dev/null
+          fi
