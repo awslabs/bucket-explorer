@@ -40,22 +40,22 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/checksums
 
-* @aws-sdk/client-cognito-identity @ 3.1178.0
+* @aws-sdk/client-cognito-identity @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-cognito-identity
 
-* @aws-sdk/client-iam @ 3.1178.0
+* @aws-sdk/client-iam @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-iam
 
-* @aws-sdk/client-s3 @ 3.1178.0
+* @aws-sdk/client-s3 @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-s3
 
-* @aws-sdk/client-sts @ 3.1178.0
+* @aws-sdk/client-sts @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-sts
@@ -65,7 +65,7 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/core
 
-* @aws-sdk/lib-storage @ 3.1178.0
+* @aws-sdk/lib-storage @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/lib/lib-storage
@@ -75,7 +75,7 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/middleware-sdk-s3
 
-* @aws-sdk/s3-request-presigner @ 3.1178.0
+* @aws-sdk/s3-request-presigner @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/s3-request-presigner
@@ -280,7 +280,7 @@ and shipped in dist/vendor/, then loaded by the browser from the app's own
 origin (see the import map and <link> tags in index.html). Their code is
 redistributed, so each license text is reproduced in full below.
 
-* Vue @ 3.5.44
+* Vue @ 3.5.46
   License:   MIT
   Copyright: Copyright (c) 2013-present, Yuxi (Evan) You and Vue contributors
   Homepage:  https://github.com/vuejs/core
@@ -311,9 +311,9 @@ redistributed, so each license text is reproduced in full below.
   THE SOFTWARE.
   ----- END LICENSE -----
 
-* Bootstrap @ 5.3.3
+* Bootstrap @ 5.3.9
   License:   MIT
-  Copyright: Copyright (c) 2011-2024 The Bootstrap Authors
+  Copyright: Copyright (c) 2011-2026 The Bootstrap Authors
   Homepage:  https://github.com/twbs/bootstrap
   Vendored:  vendor/bootstrap.min.css
   Loaded:    <link> -> vendor/bootstrap.min.css
@@ -321,7 +321,7 @@ redistributed, so each license text is reproduced in full below.
   ----- LICENSE (bootstrap) -----
   The MIT License (MIT)
 
-  Copyright (c) 2011-2024 The Bootstrap Authors
+  Copyright (c) 2011-2026 The Bootstrap Authors
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal

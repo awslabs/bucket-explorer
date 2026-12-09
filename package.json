@@ -13,21 +13,21 @@
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
-    "@aws-sdk/client-cognito-identity": "3.1178.0",
-    "@aws-sdk/client-iam": "3.1178.0",
-    "@aws-sdk/client-s3": "3.1178.0",
-    "@aws-sdk/client-sts": "3.1178.0",
-    "@aws-sdk/lib-storage": "3.1178.0",
-    "@aws-sdk/s3-request-presigner": "3.1178.0"
+    "@aws-sdk/client-cognito-identity": "3.1183.0",
+    "@aws-sdk/client-iam": "3.1183.0",
+    "@aws-sdk/client-s3": "3.1183.0",
+    "@aws-sdk/client-sts": "3.1183.0",
+    "@aws-sdk/lib-storage": "3.1183.0",
+    "@aws-sdk/s3-request-presigner": "3.1183.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@fortawesome/fontawesome-free": "6.7.2",
-    "bootstrap": "5.3.3",
+    "bootstrap": "5.3.9",
     "esbuild": "0.28.2",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
-    "vue": "3.5.44"
+    "vue": "3.5.46"
   },
   "overrides": {
     "minimatch": "^11.0.1"
