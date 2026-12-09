@@ -40,22 +40,22 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/checksums
 
-* @aws-sdk/client-cognito-identity @ 3.1178.0
+* @aws-sdk/client-cognito-identity @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-cognito-identity
 
-* @aws-sdk/client-iam @ 3.1178.0
+* @aws-sdk/client-iam @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-iam
 
-* @aws-sdk/client-s3 @ 3.1178.0
+* @aws-sdk/client-s3 @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-s3
 
-* @aws-sdk/client-sts @ 3.1178.0
+* @aws-sdk/client-sts @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-sts
@@ -65,7 +65,7 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/core
 
-* @aws-sdk/lib-storage @ 3.1178.0
+* @aws-sdk/lib-storage @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/lib/lib-storage
@@ -75,7 +75,7 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/middleware-sdk-s3
 
-* @aws-sdk/s3-request-presigner @ 3.1178.0
+* @aws-sdk/s3-request-presigner @ 3.1183.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/s3-request-presigner
