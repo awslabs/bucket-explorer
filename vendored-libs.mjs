@@ -44,7 +44,7 @@ export const VENDORED_LIBS = [
         key: 'fontawesome',
         title: 'Font Awesome Free',
         npmPackage: '@fortawesome/fontawesome-free',
-        version: '6.7.2',
+        version: '7.3.1',
         // Split license: self-hosting redistributes all three parts.
         licenseSummary: 'Icons: CC BY 4.0 | Fonts: SIL OFL 1.1 | Code: MIT',
         copyright: 'Copyright (c) Fonticons, Inc.',
@@ -52,9 +52,7 @@ export const VENDORED_LIBS = [
         loadedVia: '<link> -> vendor/fontawesome/css/all.min.css',
         note: 'Ships the CC BY 4.0 icons and SIL OFL 1.1 webfonts, not just MIT code.',
         // all.min.css references ../webfonts/, so css/ and webfonts/ must be
-        // siblings. Only .woff2 is vendored (~300 KB instead of ~1 MB): every
-        // browser that runs this app supports it, and the .ttf fallbacks the
-        // CSS lists are never requested.
+        // siblings. Only .woff2 is vendored, the one format the CSS loads.
         assets: [
             { from: '@fortawesome/fontawesome-free/css/all.min.css', to: 'vendor/fontawesome/css/all.min.css' },
             {
