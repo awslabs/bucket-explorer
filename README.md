@@ -161,7 +161,7 @@ The **Sign in with OIDC** option still requires **both** an `idp` and an `aws` b
   },
   "aws": {
     "region":  "us-east-1",
-    "roleArn": "arn:aws:iam::111122223333:role/BucketExplorerRole",
+    "roleArn": "arn:aws:iam::111122223333:role/BucketExplorerUser",
     "durationSeconds": 3600
   },
   "role-selection": false,
@@ -220,7 +220,7 @@ Works with any standards-compliant OIDC provider that supports Authorization Cod
 **OIDC requires HTTPS.** The PKCE flow uses the Web Crypto API
 (`crypto.subtle`), which browsers expose only in a secure context, so sign-in does **not** work over plain `http://` - serve the app over **HTTPS**. The only exception is `http://localhost` for local testing. Most identity providers also require HTTPS redirect URIs (again, except `localhost`).
 
-> Step-by-step, per-provider tutorials (including IAM setup) will live in a "tutorials" folder. This section is intentionally high-level.
+> Step-by-step, per-provider tutorials (including IAM setup) live in the `tutorials` folder, starting with [OIDC single role](tutorials/oidc-single-role/README.md) for an Amazon Cognito user pool. This section is intentionally high-level.
 
 ### Role selection (multi-role)
 
