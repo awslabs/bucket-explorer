@@ -1,7 +1,7 @@
 // Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The upload modal's copy-URL controls (app/components/UploadModal.js).
+// The upload modal's copy-URL controls and progress bars (app/components/UploadModal.js).
 //
 // Fake-`this` technique as in download-modal.test.mjs. The fake clipboard goes
 // in via Object.defineProperty because Node's global navigator is getter-only.
@@ -161,4 +161,40 @@ test('the feedback flag is set after the click and cleared when the timer fires'
         globalThis.setTimeout = realSetTimeout;
         restoreNavigator();
     }
+});
+
+// The message is the bar's text; a bar as wide as the progress cuts "Access Denied" at 0% to "Acce".
+test('a finished row fills the progress track, a running one shows its percentage', async () => {
+    fake.reset();
+    const awsError = (name) => Object.assign(new Error(name), { name });
+    state.upload.files = ['denied.txt', 'broken.txt', 'stopped.txt', 'half.txt', 'ok.txt', 'busy.txt']
+        .map((name) => ({ name, type: 'text/plain', size: 3 }));
+    const vm = mountModal();
+    vm.buildRows();
+    const run = vm.onUpload();
+    const [denied, broken, stopped, half, ok, busy] = fake.uploads;
+
+    half.emitProgress(60, 100);
+    busy.emitProgress(30, 100);
+    assert.deepEqual(vm.rows.map((r) => vm.barWidth(r)), [0, 0, 0, 60, 0, 30]);
+
+    denied.fail(awsError('AccessDenied'));
+    broken.fail(awsError('SlowDown'));
+    stopped.abort();
+    half.abort();
+    ok.finish();
+    await new Promise((r) => { setImmediate(r); });
+
+    assert.deepEqual(vm.rows.map((r) => [r.status, r.message, r.percent, vm.barWidth(r)]), [
+        ['error', 'Access Denied', 0, 100],
+        ['error', 'Failed: SlowDown', 0, 100],
+        ['cancelled', 'Cancelled', 0, 100],
+        ['cancelled', 'Cancelled', 60, 100],
+        ['done', '', 100, 100],
+        ['', '', 30, 30],
+    ], 'percent keeps its real value; only the bar width changes');
+
+    busy.finish();
+    await run;
+    assert.equal(vm.barWidth(vm.rows[5]), 100);
 });

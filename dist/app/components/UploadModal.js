@@ -144,6 +144,10 @@ export default {
             if (row.status === 'cancelled') return 'bg-warning';
             return '';
         },
+        // A finished row fills the track, so its message is not cut to the progress made.
+        barWidth(row) {
+            return row.status ? 100 : row.percent;
+        },
         rowCopyIcon(row) {
             if (row.copyState === 'ok') return 'fa-check text-success';
             if (row.copyState === 'err') return 'fa-exclamation-triangle text-warning';
@@ -222,7 +226,8 @@ export default {
                   <td class="col-fixed">{{ row.size }}</td>
                   <td style="min-width:220px;">
                     <div class="progress" style="margin-bottom:0;">
-                      <span class="progress-bar" :class="rowClass(row)" :style="{ width: row.percent + '%' }">
+                      <span class="progress-bar" :class="rowClass(row)" :style="{ width: barWidth(row) + '%' }"
+                            :title="row.message || null">
                         {{ row.message || (row.percent + '%') }}
                       </span>
                     </div>
