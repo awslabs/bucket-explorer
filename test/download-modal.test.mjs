@@ -323,3 +323,47 @@ test('the native path names the file from the local path and still requests the 
     assert.equal(anchor.download, 'trip_day1.jpg', 'not photos_2026_trip_day1.jpg');
     assert.deepEqual([vm.rows[0].status, vm.rows[0].message], ['native', 'Sent to browser']);
 });
+
+// The message is the bar's text; a bar as wide as the progress cuts it to a few letters at 0%.
+test('every finished row fills the progress track, a running one shows its percentage', () => {
+    const vm = mountModal();
+    const failed = (name, percent = 0) => {
+        const r = { ...row('k'), percent };
+        vm.markRowError(r, Object.assign(new Error(name), { name }));
+        return r;
+    };
+    const rows = [
+        failed('Hidden'),
+        failed('Exists'),
+        failed('UnsafeKey'),
+        failed('UnrequestableKey'),
+        failed('TypeMismatchError'),
+        failed('ExpiredPresign'),
+        failed('AccessDenied'),
+        failed('NetworkError'),
+        failed('NetworkError', 70),
+        failed('AbortError'),
+        failed('AbortError', 40),
+        { ...row('k'), percent: 100, status: 'native', message: 'Sent to browser' },
+        { ...row('k'), percent: 100, status: 'done' },
+        row('k'),
+        { ...row('k'), percent: 45 },
+    ];
+    assert.deepEqual(rows.map((r) => [r.status, r.message, r.percent, vm.barWidth(r)]), [
+        ['skipped', 'Hidden - skipped', 0, 100],
+        ['skipped', 'Exists - skipped', 0, 100],
+        ['error', 'Unsafe name - skipped', 0, 100],
+        ['error', 'Name cannot be downloaded in a browser - skipped', 0, 100],
+        ['error', 'Name clashes with a local folder/file - skipped', 0, 100],
+        ['error', 'Download link expired - retry (check the system clock)', 0, 100],
+        ['error', 'Access Denied', 0, 100],
+        ['error', 'Failed: NetworkError', 0, 100],
+        ['error', 'Failed: NetworkError', 70, 100],
+        ['cancelled', 'Cancelled', 0, 100],
+        ['cancelled', 'Cancelled', 40, 100],
+        ['native', 'Sent to browser', 100, 100],
+        ['done', '', 100, 100],
+        ['', '', 0, 0],
+        ['', '', 45, 45],
+    ], 'percent keeps its real value; only the bar width changes');
+});

@@ -50,3 +50,12 @@ test('dialogs that submit use the <form> itself as .modal-content', () => {
         assert.match(t, /<div class="modal-footer">[\s\S]*type="submit"[\s\S]*<\/form>/, `${name}: submit inside the form`);
     }
 });
+
+test('transfer dialogs size the progress bar with barWidth() and show the message as a tooltip', () => {
+    for (const name of ['UploadModal', 'DownloadModal']) {
+        const bars = modals[name].template.match(/<span class="progress-bar"[^>]*>/g) || [];
+        assert.equal(bars.length, 1, `${name}: one progress bar`);
+        assert.match(bars[0], /:style="\{ width: barWidth\(row\) \+ '%' \}"/, `${name}: width from barWidth()`);
+        assert.match(bars[0], /:title="row\.message \|\| null"/, `${name}: tooltip`);
+    }
+});

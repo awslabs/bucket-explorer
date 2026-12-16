@@ -86,7 +86,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 204 tests with Node's built-in runner. There is no browser and
+`npm test` runs 207 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -102,11 +102,11 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/store-flat-view.test.mjs` | the flat view hides zero-byte folder markers (nested ones and one ending a listing page too) and leaves them out of the object count; folder view still lists the folder |
 | `test/utils.test.mjs` | date/path/size helpers and drag-and-drop directory expansion |
 | `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
-| `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path, and local paths relative to the folder being browsed |
+| `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path, local paths relative to the folder being browsed, and a finished row's progress bar spanning the whole track |
 | `test/app-shell.test.mjs` | the sign-out control is always reachable while a bucket is open, and clears the credentials |
-| `test/modal-layout.test.mjs` | every dialog keeps its header and footer in view on a short window: scrollable, with header, body and footer directly inside `.modal-content` |
+| `test/modal-layout.test.mjs` | every dialog keeps its header and footer in view on a short window: scrollable, with header, body and footer directly inside `.modal-content`; the transfer dialogs' progress bars carry their message as a tooltip |
 | `test/settings-modal.test.mjs` | the Settings bucket check: nothing sent for an invalid name, incomplete credentials or MFA mode; one request per region + bucket + credentials combination; late answers dropped; what each result shows |
-| `test/upload-modal.test.mjs` | the upload dialog's copy-URL controls: one object's URL, every uploaded object's URL and the folders' `s3://` URIs, skipping rows that did not upload; a missing or refusing clipboard is reported, never thrown |
+| `test/upload-modal.test.mjs` | the upload dialog's copy-URL controls: one object's URL, every uploaded object's URL and the folders' `s3://` URIs, skipping rows that did not upload; a missing or refusing clipboard is reported, never thrown; a finished row's progress bar spans the whole track |
 | `test/theme.test.mjs` | light/dark theme: light by default, the stored choice is applied, unknown stored values never reach the page, a broken `localStorage` doesn't break the theme |
 | `test/no-external-assets.test.mjs` | `index.html` and `callback.html` reference no external origin or known CDN host, and `index.html` loads Vue, Bootstrap, Font Awesome and the SDK bundle from `vendor/` |
 

@@ -255,6 +255,10 @@ export default {
             if (row.status === 'cancelled' || row.status === 'skipped') return 'bg-warning';
             return '';
         },
+        // A finished row fills the track, so its message is not cut to the progress made.
+        barWidth(row) {
+            return row.status ? 100 : row.percent;
+        },
     },
     template: `
     <div class="modal fade show" tabindex="-1" style="display:block;" v-if="show">
@@ -326,7 +330,8 @@ export default {
                     <td class="col-fixed">{{ row.sizeText }}</td>
                     <td style="min-width:220px;">
                       <div class="progress" style="margin-bottom:0;">
-                        <span class="progress-bar" :class="rowClass(row)" :style="{ width: row.percent + '%' }">
+                        <span class="progress-bar" :class="rowClass(row)" :style="{ width: barWidth(row) + '%' }"
+                              :title="row.message || null">
                           {{ row.message || (row.percent + '%') }}
                         </span>
                       </div>
