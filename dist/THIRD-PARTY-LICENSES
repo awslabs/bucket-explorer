@@ -35,62 +35,62 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
 1.1 Packages (26)
 --------------------------------------------------------------------------------
 
-* @aws-sdk/checksums @ 3.1002.7
+* @aws-sdk/checksums @ 3.1002.10
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/checksums
 
-* @aws-sdk/client-cognito-identity @ 3.1183.0
+* @aws-sdk/client-cognito-identity @ 3.1191.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-cognito-identity
 
-* @aws-sdk/client-iam @ 3.1183.0
+* @aws-sdk/client-iam @ 3.1191.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-iam
 
-* @aws-sdk/client-s3 @ 3.1183.0
+* @aws-sdk/client-s3 @ 3.1191.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-s3
 
-* @aws-sdk/client-sts @ 3.1183.0
+* @aws-sdk/client-sts @ 3.1191.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/clients/client-sts
 
-* @aws-sdk/core @ 3.981.2
+* @aws-sdk/core @ 3.982.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/core
 
-* @aws-sdk/lib-storage @ 3.1183.0
+* @aws-sdk/lib-storage @ 3.1191.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/lib/lib-storage
 
-* @aws-sdk/middleware-sdk-s3 @ 3.972.92
+* @aws-sdk/middleware-sdk-s3 @ 3.972.96
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/middleware-sdk-s3
 
-* @aws-sdk/s3-request-presigner @ 3.1183.0
+* @aws-sdk/s3-request-presigner @ 3.1191.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/s3-request-presigner
 
-* @aws-sdk/signature-v4-multi-region @ 3.996.52
+* @aws-sdk/signature-v4-multi-region @ 3.996.53
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/signature-v4-multi-region
 
-* @aws-sdk/xml-builder @ 3.972.43
+* @aws-sdk/xml-builder @ 3.972.45
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/xml-builder
 
-* @smithy/core @ 3.41.1
+* @smithy/core @ 3.43.1
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/core
@@ -100,12 +100,12 @@ SECTION 1 - Always bundled in vendor/aws-sdk-bundle.js
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/fetch-http-handler
 
-* @smithy/signature-v4 @ 5.7.5
+* @smithy/signature-v4 @ 5.7.6
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/signature-v4
 
-* @smithy/types @ 4.20.0
+* @smithy/types @ 4.21.0
   License:   Apache-2.0
   Copyright: Amazon.com, Inc. or its affiliates
   Homepage:  https://github.com/smithy-lang/smithy-typescript/tree/main/packages/types
