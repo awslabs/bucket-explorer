@@ -542,3 +542,156 @@ test('signOut clears in-memory credentials even when nothing was persisted', asy
         env.uninstall();
     }
 });
+
+// ---------------------------------------------------------------------------
+// MFA sign-in is signed with the keys in the form
+// ---------------------------------------------------------------------------
+
+const MFA_SERIAL = 'arn:aws:iam::111122223333:mfa/explorer-user';
+const OTHER_ACCESS_KEY = 'AKIAI44QH8DHBEXAMPLE';
+const OTHER_SECRET = 'other-long-lived-secret';
+
+function fillMfaForm(store, { accessKeyId = RAW_ACCESS_KEY, secretAccessKey = RAW_SECRET, region = 'eu-west-1', code = '123456' } = {}) {
+    fillIamKeyForm(store, { region });
+    const s = store.state.settings;
+    s.mfa = { use: 'yes', code };
+    s.cred = { accessKeyId, secretAccessKey, sessionToken: '' };
+}
+
+// s3-service.js keeps the SDK credentials across this file's tests, so sign
+// out first: the SDK then holds no keys, as on a new page.
+async function setupMfaStore(config = singleRoleConfig()) {
+    const ctx = await setupStore({ config });
+    ctx.store.signOut();
+    fake.on('ListMFADevicesCommand', { MFADevices: [{ SerialNumber: MFA_SERIAL }] });
+    return ctx;
+}
+
+test('a first MFA sign-in signs ListMFADevices and GetSessionToken with the form keys in the form region', async () => {
+    const { env, store } = await setupMfaStore();
+    try {
+        const sts = stsCredentials();
+        fake.on('GetSessionTokenCommand', sts);
+        fillMfaForm(store);
+
+        await store.applySettings();
+
+        const raw = { accessKeyId: RAW_ACCESS_KEY, secretAccessKey: RAW_SECRET };
+        assert.equal(fake.clientConfigs.iam.length, 1);
+        assert.deepEqual(fake.clientConfigs.iam[0].credentials, raw);
+        assert.equal(fake.clientConfigs.iam[0].region, 'eu-west-1');
+        assert.equal(fake.clientConfigs.sts.length, 1);
+        assert.deepEqual(fake.clientConfigs.sts[0].credentials, raw);
+        assert.equal(fake.clientConfigs.sts[0].region, 'eu-west-1');
+        assert.deepEqual(fake.inputsOf('GetSessionTokenCommand'), [
+            { DurationSeconds: 3600, SerialNumber: MFA_SERIAL, TokenCode: '123456' },
+        ]);
+
+        assert.equal(fake.clientConfigs.s3.at(-1).credentials.sessionToken, sts.Credentials.SessionToken);
+        assert.equal(storedSession(env).cred.sessionToken, sts.Credentials.SessionToken);
+        const dump = storageDump(env);
+        assert.ok(!dump.includes(RAW_ACCESS_KEY), 'raw access key id must not be in storage');
+        assert.ok(!dump.includes(RAW_SECRET), 'raw secret access key must not be in storage');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('a second MFA sign-in with other keys signs with those keys, not the earlier session', async () => {
+    const { env, store } = await setupMfaStore();
+    try {
+        fake.on('GetSessionTokenCommand', stsCredentials());
+        fillMfaForm(store);
+        await store.applySettings();
+        const iamBefore = fake.clientConfigs.iam.length;
+        const stsBefore = fake.clientConfigs.sts.length;
+
+        fillMfaForm(store, { accessKeyId: OTHER_ACCESS_KEY, secretAccessKey: OTHER_SECRET, region: 'eu-north-1', code: '654321' });
+        await store.applySettings();
+
+        const other = { accessKeyId: OTHER_ACCESS_KEY, secretAccessKey: OTHER_SECRET };
+        const iam = fake.clientConfigs.iam.slice(iamBefore);
+        const sts = fake.clientConfigs.sts.slice(stsBefore);
+        assert.equal(iam.length, 1);
+        assert.deepEqual(iam[0].credentials, other);
+        assert.equal(iam[0].region, 'eu-north-1');
+        assert.equal(sts.length, 1);
+        assert.deepEqual(sts[0].credentials, other);
+        assert.equal(sts[0].region, 'eu-north-1');
+        assert.equal(fake.inputsOf('GetSessionTokenCommand').at(-1).TokenCode, '654321');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('an MFA sign-in asks STS for the session length set in config.json', async () => {
+    const config = singleRoleConfig();
+    config.aws.durationSeconds = 900;
+    const { env, store } = await setupMfaStore(config);
+    try {
+        fake.on('GetSessionTokenCommand', stsCredentials());
+        fillMfaForm(store);
+
+        await store.applySettings();
+
+        assert.equal(fake.inputsOf('GetSessionTokenCommand').at(-1).DurationSeconds, 900);
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('a refused MFA code rethrows the STS error and applies no session credentials', async () => {
+    const { env, store } = await setupMfaStore();
+    try {
+        const denied = awsError('AccessDenied', 'MultiFactorAuthentication failed with invalid MFA one time pass code.');
+        fake.on('GetSessionTokenCommand', denied);
+        fillMfaForm(store, { code: '000000' });
+
+        await assert.rejects(() => store.applySettings(), (err) => err === denied);
+
+        assert.deepEqual(fake.clientConfigs.sts.at(-1).credentials,
+            { accessKeyId: RAW_ACCESS_KEY, secretAccessKey: RAW_SECRET }, 'STS refused the code for the form keys');
+        assert.equal(fake.clientConfigs.s3.length, 0, 'no S3 client was built');
+        assert.equal(fake.callsOf('HeadBucketCommand').length, 0);
+        assert.equal(fake.callsOf('ListObjectsCommand').length, 0);
+        assert.equal(store.state.view.active, false);
+        assert.equal(store.state.sessionExpiresAt, null);
+        assert.equal(env.sessionStorage.__map.size, 0);
+
+        await store.refresh().catch(() => {});
+        assert.equal('credentials' in fake.clientConfigs.s3.at(-1), false);
+        assert.equal(fake.clientConfigs.s3.at(-1).region, 'us-east-1');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('with a bucket open, a refused MFA code leaves the next S3 call on the earlier session', async () => {
+    const { env, store } = await setupMfaStore();
+    try {
+        const earlier = stsCredentials();
+        fake.on('GetSessionTokenCommand', earlier);
+        fillMfaForm(store);
+        await store.applySettings();
+        assert.equal(store.state.view.active, true, 'precondition: a bucket is open');
+
+        fake.on('GetSessionTokenCommand', awsError('AccessDenied', 'MultiFactorAuthentication failed with invalid MFA one time pass code.'));
+        fillMfaForm(store, { accessKeyId: OTHER_ACCESS_KEY, secretAccessKey: OTHER_SECRET, region: 'eu-north-1', code: '000000' });
+        await assert.rejects(() => store.applySettings(), /MultiFactorAuthentication failed/);
+        assert.deepEqual(fake.clientConfigs.sts.at(-1).credentials, { accessKeyId: OTHER_ACCESS_KEY, secretAccessKey: OTHER_SECRET });
+        assert.equal(fake.clientConfigs.sts.at(-1).region, 'eu-north-1');
+
+        const built = fake.clientConfigs.s3.length;
+        await store.refresh();
+        assert.ok(fake.clientConfigs.s3.length > built, 'the listing built a client');
+        const cfg = fake.clientConfigs.s3.at(-1);
+        assert.deepEqual(cfg.credentials, {
+            accessKeyId: earlier.Credentials.AccessKeyId,
+            secretAccessKey: earlier.Credentials.SecretAccessKey,
+            sessionToken: earlier.Credentials.SessionToken,
+        });
+        assert.equal(cfg.region, 'eu-west-1');
+    } finally {
+        env.uninstall();
+    }
+});

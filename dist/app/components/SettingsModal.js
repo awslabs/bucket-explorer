@@ -66,6 +66,7 @@ export default {
             state,
             regions: REGIONS,
             submitting: false,
+            submitError: null,
             bucketlistTouched: false,
             // Bucket check. A result shows only while check.key still matches the form.
             bucketBlurred: false,
@@ -213,6 +214,7 @@ export default {
                 this.scheduleCheck(0); // e.g. reopened with a bucket already chosen
             } else {
                 this.cancelCheck();
+                this.submitError = null;
             }
         },
         'settings.region'() { this.scheduleCheck(0); },
@@ -299,11 +301,13 @@ export default {
         async onSubmit() {
             if (!this.canSubmit || this.submitting) return;
             this.submitting = true;
+            this.submitError = null;
             try {
                 await applySettings();
                 this.$emit('close');
             } catch (err) {
-                state.view.error = err;
+                // Shown here: the object table's error alert is hidden while Settings is open.
+                this.submitError = (err && err.message) || String(err);
             } finally {
                 this.submitting = false;
             }
@@ -450,6 +454,10 @@ export default {
                   </div>
                 </section>
 
+              </div>
+              <!-- Outside the scrolling body, so it stays in view at any scroll position. -->
+              <div v-if="submitError" class="alert alert-danger be-alert mb-3" role="alert">
+                <i class="fa fa-exclamation-circle" aria-hidden="true"></i>&nbsp;{{ submitError }}
               </div>
               <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" @click="$emit('close')" v-if="state.view.active">Cancel</button>

@@ -12,6 +12,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { createFakeAwsSdk } from './helpers/fake-aws-sdk.mjs';
 import { installBrowserEnv, appUrl } from './helpers/browser-env.mjs';
@@ -58,4 +59,43 @@ test('transfer dialogs size the progress bar with barWidth() and show the messag
         assert.match(bars[0], /:style="\{ width: barWidth\(row\) \+ '%' \}"/, `${name}: width from barWidth()`);
         assert.match(bars[0], /:title="row\.message \|\| null"/, `${name}: tooltip`);
     }
+});
+
+const VOID_TAGS = new Set(['input', 'br', 'img', 'hr']);
+
+function directChildren(template, openTag) {
+    const from = template.indexOf(openTag);
+    assert.notEqual(from, -1, `${openTag} not found`);
+    const children = [];
+    let depth = 0;
+    for (const [tag, closing, name, attrs] of template.slice(from).matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g)) {
+        if (closing) {
+            depth -= 1;
+            if (depth === 0) break;
+            continue;
+        }
+        if (depth === 1) children.push(tag);
+        if (!attrs.endsWith('/') && !VOID_TAGS.has(name)) depth += 1;
+    }
+    return children;
+}
+
+const classOf = (tag) => (tag.match(/\bclass="([^"]*)"/) || [])[1] || '';
+
+test('Settings: a failed Open bucket alert sits between the scrolling body and the footer', () => {
+    const t = modals.SettingsModal.template;
+    const children = directChildren(t, '<form class="modal-content"');
+    assert.deepEqual(children.map((c) => classOf(c).split(' ')[0]), ['modal-header', 'modal-body', 'alert', 'modal-footer'],
+        'the alert is a sibling of .modal-body, so it never scrolls out of view');
+    assert.match(children[2], /v-if="submitError"/);
+    assert.match(children[2], /role="alert"/);
+
+    const footer = directChildren(t, '<div class="modal-footer">');
+    assert.deepEqual(footer.map(classOf), ['btn btn-secondary', 'btn btn-primary'], 'the footer still holds only Cancel and Open bucket');
+});
+
+test('Settings: a long sign-in error scrolls inside its alert, so the footer stays in the dialog', () => {
+    const css = readFileSync(new URL('../explorer.css', import.meta.url), 'utf8');
+    assert.match(css, /\n\.modal-content > \.modal-body \{\s*flex-shrink: 1000000;\s*\}/, 'the body gives up its height first');
+    assert.match(css, /\n\.modal-content > \.be-alert \{\s*overflow-y: auto;\s*\}/, 'then the alert scrolls its text');
 });

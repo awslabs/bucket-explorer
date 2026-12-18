@@ -380,11 +380,15 @@ export async function getBucketVersioning(Bucket) {
 }
 
 // MFA: the user's first MFA device + the code -> STS session credentials.
-export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 3600 }) {
-    const iam = awsState.iam();
+// Throwaway clients with the form's keys, so a refused code leaves awsState as it was.
+export async function getMfaSessionCredentials({ tokenCode, durationSeconds = 3600, region, credentials }) {
+    const cfg = { region: region || 'us-east-1', credentials, systemClockOffset: _systemClockOffset };
+    const iam = new IAM.IAMClient({ ...cfg });
     const devices = await iam.send(new IAM.ListMFADevicesCommand({}));
-    const serial = devices.MFADevices[0].SerialNumber;
-    const sts = awsState.sts();
+    const device = (devices.MFADevices || [])[0];
+    if (!device) throw new Error('No MFA device is registered for these access keys.');
+    const serial = device.SerialNumber;
+    const sts = new STS.STSClient({ ...cfg });
     const out = await sts.send(new STS.GetSessionTokenCommand({
         DurationSeconds: durationSeconds,
         SerialNumber: serial,

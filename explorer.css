@@ -703,6 +703,15 @@ body {
     margin: 0 0 1rem;
 }
 
+/* The body gives up its height before a long error does, so Open bucket stays in view. */
+.modal-content > .modal-body {
+    flex-shrink: 1000000;
+}
+
+.modal-content > .be-alert {
+    overflow-y: auto;
+}
+
 /* ---------------------------------------------------------------- modals */
 
 .modal-content {

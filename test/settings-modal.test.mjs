@@ -288,3 +288,74 @@ test('the auth option is gated on allowAccessKeys in the template', () => {
         /<option value="auth" v-if="settings\.allowAccessKeys">/,
     );
 });
+
+// ---------------------------------------------------------------------------
+// A failed Open bucket is reported inside the dialog
+// ---------------------------------------------------------------------------
+
+const WRONG_CODE = 'MultiFactorAuthentication failed with invalid MFA one time pass code.';
+
+function failMfaCode() {
+    fake.on('ListMFADevicesCommand', { MFADevices: [{ SerialNumber: 'arn:aws:iam::111122223333:mfa/explorer-user' }] });
+    const err = awsError('AccessDenied', 403);
+    err.message = WRONG_CODE;
+    fake.on('GetSessionTokenCommand', err);
+}
+
+function mountWithEmits() {
+    const vm = mountModal();
+    vm.emitted = [];
+    vm.$emit = (name) => { vm.emitted.push(name); };
+    return vm;
+}
+
+test('a failed Open bucket shows its message in the dialog, keeps it open, and clears it on the next try', async () => {
+    failMfaCode();
+    state.settings.mfa = { use: 'yes', code: '' };
+    const vm = mountWithEmits();
+
+    assert.equal(vm.canSubmit, false, 'an empty code cannot be submitted');
+    await vm.onSubmit();
+    assert.equal(fake.calls.length, 0);
+
+    state.settings.mfa.code = '000000';
+    await vm.onSubmit();
+
+    assert.equal(vm.submitError, WRONG_CODE);
+    assert.deepEqual(vm.emitted, [], 'the dialog stays open');
+    assert.equal(state.view.error, null, 'not left for the object table');
+    assert.match(SettingsModal.template,
+        /<div v-if="submitError" class="alert alert-danger be-alert mb-3" role="alert">\s*<i class="fa fa-exclamation-circle" aria-hidden="true"><\/i>&nbsp;\{\{ submitError \}\}\s*<\/div>\s*<div class="modal-footer">/,
+        'an alert right above the footer, as text (modal-layout.test.mjs pins it outside the body)');
+    assert.doesNotMatch(SettingsModal.template, /v-html/);
+
+    const pending = deferred();
+    fake.queue('GetSessionTokenCommand', [() => pending.promise]);
+    state.settings.mfa.code = '123456';
+    const retry = vm.onSubmit();
+    assert.equal(vm.submitError, null, 'cleared as soon as the next attempt starts');
+
+    pending.resolve({
+        Credentials: {
+            AccessKeyId: 'ASIAMFASESSIONKEY',
+            SecretAccessKey: 'mfa-session-secret',
+            SessionToken: 'mfa-session-token',
+            Expiration: new Date(Date.now() + 3600_000),
+        },
+    });
+    await retry;
+    assert.equal(vm.submitError, null);
+    assert.deepEqual(vm.emitted, ['close']);
+});
+
+test('closing the dialog clears a failed Open bucket message', async () => {
+    failMfaCode();
+    state.settings.mfa = { use: 'yes', code: '000000' };
+    const vm = mountWithEmits();
+
+    await vm.onSubmit();
+    assert.equal(vm.submitError, WRONG_CODE);
+
+    SettingsModal.watch.show.call(vm, false);
+    assert.equal(vm.submitError, null);
+});

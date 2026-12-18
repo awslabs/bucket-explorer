@@ -86,7 +86,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 207 tests with Node's built-in runner. There is no browser and
+`npm test` runs 218 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -94,9 +94,9 @@ new dependencies are needed and no network call is ever made. What it covers:
 | File | Area |
 |------|------|
 | `test/harness.test.mjs` | the fakes themselves, so a harness bug cannot be mistaken for a passing test |
-| `test/store-session.test.mjs` | session-persistence security: raw IAM keys and the OIDC `id_token` never reach `sessionStorage`, expiry handling, sign-out |
+| `test/store-session.test.mjs` | session-persistence security: raw IAM keys and the OIDC `id_token` never reach `sessionStorage`, expiry handling, sign-out, MFA sign-in with the keys in the form and the session length from `config.json` (a refused code leaves the open session as it was) |
 | `test/oidc-client.test.mjs` | the PKCE popup client: S256 challenge, no client secret, CSRF `state` and origin defenses |
-| `test/s3-service.test.mjs` | the AWS layer: client config, presigning (incl. the pinned click-to-open Content-Type), retry/backoff, delete batching, download strategies, object keys as local paths |
+| `test/s3-service.test.mjs` | the AWS layer: client config, presigning (incl. the pinned click-to-open Content-Type), retry/backoff, delete batching, download strategies, object keys as local paths, a clear message when no MFA device is registered |
 | `test/store-oidc.test.mjs` | OIDC orchestration: config validation, role claims, role switching |
 | `test/store-access-keys.test.mjs` | the `allow-access-keys` opt-in: the flag is read with/without an idp block, non-boolean values count as false, the hidden `auth` method falls back to OIDC or temp, and `applySettings` refuses it |
 | `test/store-flat-view.test.mjs` | the flat view hides zero-byte folder markers (nested ones and one ending a listing page too) and leaves them out of the object count; folder view still lists the folder |
@@ -104,8 +104,8 @@ new dependencies are needed and no network call is ever made. What it covers:
 | `test/object-table.test.mjs` | the object table's click-to-open goes through the pinned-type presign |
 | `test/download-modal.test.mjs` | the download modal's fail-closed defaults and per-row outcomes on the File System Access path, local paths relative to the folder being browsed, and a finished row's progress bar spanning the whole track |
 | `test/app-shell.test.mjs` | the sign-out control is always reachable while a bucket is open, and clears the credentials |
-| `test/modal-layout.test.mjs` | every dialog keeps its header and footer in view on a short window: scrollable, with header, body and footer directly inside `.modal-content`; the transfer dialogs' progress bars carry their message as a tooltip |
-| `test/settings-modal.test.mjs` | the Settings bucket check: nothing sent for an invalid name, incomplete credentials or MFA mode; one request per region + bucket + credentials combination; late answers dropped; what each result shows |
+| `test/modal-layout.test.mjs` | every dialog keeps its header and footer in view on a short window: scrollable, with header, body and footer directly inside `.modal-content`; the transfer dialogs' progress bars carry their message as a tooltip; the Settings error alert sits between the body and the footer |
+| `test/settings-modal.test.mjs` | the Settings bucket check: nothing sent for an invalid name, incomplete credentials or MFA mode; one request per region + bucket + credentials combination; late answers dropped; what each result shows; a failed Open bucket's message shown in the dialog until the next try or close |
 | `test/upload-modal.test.mjs` | the upload dialog's copy-URL controls: one object's URL, every uploaded object's URL and the folders' `s3://` URIs, skipping rows that did not upload; a missing or refusing clipboard is reported, never thrown; a finished row's progress bar spans the whole track |
 | `test/theme.test.mjs` | light/dark theme: light by default, the stored choice is applied, unknown stored values never reach the page, a broken `localStorage` doesn't break the theme |
 | `test/no-external-assets.test.mjs` | `index.html` and `callback.html` reference no external origin or known CDN host, and `index.html` loads Vue, Bootstrap, Font Awesome and the SDK bundle from `vendor/` |

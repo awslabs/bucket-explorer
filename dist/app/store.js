@@ -330,7 +330,12 @@ export async function applySettings() {
     let credentials;
     let expiresAt = state.oidc.expiresAt || null;
     if (s.auth === 'auth' && s.mfa.use === 'yes') {
-        const mfa = await getMfaSessionCredentials({ tokenCode: s.mfa.code, durationSeconds: cfgDuration });
+        const mfa = await getMfaSessionCredentials({
+            tokenCode: s.mfa.code,
+            durationSeconds: cfgDuration,
+            region: s.region,
+            credentials: { accessKeyId: s.cred.accessKeyId, secretAccessKey: s.cred.secretAccessKey },
+        });
         credentials = {
             accessKeyId: mfa.accessKeyId,
             secretAccessKey: mfa.secretAccessKey,
