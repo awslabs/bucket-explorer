@@ -1565,3 +1565,41 @@ test('s3Uri keeps the key raw', async () => {
         env.uninstall();
     }
 });
+
+// ---------------------------------------------------------------------------
+// MFA session credentials
+// ---------------------------------------------------------------------------
+
+test('getMfaSessionCredentials says so when no MFA device is registered', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        for (const answer of [{ MFADevices: [] }, {}]) {
+            fake.on('ListMFADevicesCommand', answer);
+            await assert.rejects(
+                () => svc.getMfaSessionCredentials({ tokenCode: '123456' }),
+                { name: 'Error', message: 'No MFA device is registered for these access keys.' },
+            );
+        }
+        assert.equal(fake.callsOf('GetSessionTokenCommand').length, 0, 'no code is spent without a device');
+    } finally {
+        env.uninstall();
+    }
+});
+
+test('getMfaSessionCredentials builds its IAM and STS clients with the known clock offset', async () => {
+    const { fake, env, svc } = await setup();
+    try {
+        svc.awsState.setSystemClockOffset(120000);
+        fake.on('ListMFADevicesCommand', { MFADevices: [{ SerialNumber: 'arn:aws:iam::111122223333:mfa/explorer-user' }] });
+        fake.on('GetSessionTokenCommand', {
+            Credentials: { AccessKeyId: 'ASIAMFA', SecretAccessKey: 'mfa-secret', SessionToken: 'mfa-token', Expiration: new Date() },
+        });
+
+        await svc.getMfaSessionCredentials({ tokenCode: '123456', region: 'eu-west-1', credentials: CREDS });
+
+        assert.equal(fake.clientConfigs.iam.at(-1).systemClockOffset, 120000);
+        assert.equal(fake.clientConfigs.sts.at(-1).systemClockOffset, 120000);
+    } finally {
+        env.uninstall();
+    }
+});
