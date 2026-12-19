@@ -242,7 +242,11 @@ in the token's `cognito:roles` claim and denies anything else, so the picker is
 a convenience, not a security boundary. This requires an
 `Entra/IdP → Cognito User Pool → Identity Pool` setup where a pre-token-generation
 Lambda projects the user's roles into `cognito:roles` (the app side only needs
-the three `aws.*` identity-pool fields).
+the three `aws.*` identity-pool fields). The same Lambda also adds the `roles`
+claim the picker reads. `cognito:roles` holds the roles of the user's user
+pool groups and, with Entra ID, the roles the Lambda maps.
+[OIDC multi role](tutorials/oidc-multi-role/README.md) sets this up in the AWS
+console with user pool groups.
 
 Two notes: the identity pool may live in a different region from the bucket
 (`aws.identityPoolRegion`), and enhanced-flow credentials are fixed at ~1 hour,
