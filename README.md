@@ -118,7 +118,7 @@ download path and large uploads still warrant a manual check before a release.
 To try it locally, serve the repository root and open it in a browser:
 
 ```bash
-python3 -m http.server 8765
+python3 -m http.server 8765 --bind 127.0.0.1
 # open http://localhost:8765/
 ```
 
