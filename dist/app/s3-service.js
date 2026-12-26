@@ -422,9 +422,11 @@ export async function getSessionToken({ durationSeconds } = {}) {
 // OIDC: exchange a web identity token for temporary credentials.
 export async function assumeRoleWithWebIdentity({ roleArn, webIdentityToken, sessionName, durationSeconds = 3600 }) {
     const sts = awsState.sts();
+    // STS allows only [\w+=,.@-] in a session name, and Auth0 subs contain '|'.
+    const name = String(sessionName || '').replace(/[^\w+=,.@-]/g, '_').slice(0, 64);
     const out = await sts.send(new STS.AssumeRoleWithWebIdentityCommand({
         RoleArn: roleArn,
-        RoleSessionName: (sessionName || `s3-explorer-${Date.now()}`).slice(0, 64),
+        RoleSessionName: name.length >= 2 ? name : `s3-explorer-${Date.now()}`,
         WebIdentityToken: webIdentityToken,
         DurationSeconds: durationSeconds,
     }));
