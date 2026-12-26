@@ -273,6 +273,44 @@ test('single-role sign-in exchanges the id_token via AssumeRoleWithWebIdentity',
     }
 });
 
+async function sessionNameFor(claims) {
+    const { env, store } = await setupStore({ config: singleRoleConfig(), oidcClient: oidcStub({ claims }) });
+    try {
+        fake.on('AssumeRoleWithWebIdentityCommand', stsCreds());
+        await store.signInWithOidc();
+        return fake.inputsOf('AssumeRoleWithWebIdentityCommand')[0].RoleSessionName;
+    } finally {
+        env.uninstall();
+    }
+}
+
+test('the session name keeps a valid sub and replaces the characters STS refuses', async () => {
+    const cases = [
+        ['subject-42', 'subject-42'],
+        ['a+b=c,d.e@f-g_h', 'a+b=c,d.e@f-g_h'],
+        ['kX3-q_Zt9LmP0aBcDeFgHiJkLmNoPqRsTuVwXyZ0123', 'kX3-q_Zt9LmP0aBcDeFgHiJkLmNoPqRsTuVwXyZ0123'],
+        ['3f2b8c1e-9d4a-4e6b-8f7c-1a2b3c4d5e6f', '3f2b8c1e-9d4a-4e6b-8f7c-1a2b3c4d5e6f'],
+        ['auth0|123456', 'auth0_123456'],
+        ['google-oauth2|103547991597142817347', 'google-oauth2_103547991597142817347'],
+        ['samlp|conn|user@example.com', 'samlp_conn_user@example.com'],
+        ['first last', 'first_last'],
+        ['urn:user:7', 'urn_user_7'],
+        ['josé', 'jos_'],
+        ['a'.repeat(64), 'a'.repeat(64)],
+        ['a'.repeat(65), 'a'.repeat(64)],
+        [`auth0|${'9'.repeat(70)}`, `auth0_${'9'.repeat(58)}`],
+    ];
+    for (const [sub, expected] of cases) {
+        assert.equal(await sessionNameFor({ sub }), expected, `sub "${sub}"`);
+    }
+});
+
+test('a sub that leaves fewer than 2 characters gets the generated session name', async () => {
+    for (const claims of [{ sub: 'x' }, { sub: 'é' }, { sub: '' }, {}]) {
+        assert.match(await sessionNameFor(claims), /^s3-explorer-\d+$/, `claims ${JSON.stringify(claims)}`);
+    }
+});
+
 test('a failed popup sign-in surfaces the error and leaves no credentials', async () => {
     const stub = oidcStub({ reject: new Error('OIDC state mismatch (possible CSRF). Aborting.') });
     const { env, store } = await setupStore({ config: singleRoleConfig(), oidcClient: stub });

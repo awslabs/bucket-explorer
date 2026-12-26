@@ -86,7 +86,7 @@ node scripts/smoke-test.mjs   # verify the bundled SDK exports (also runs as par
 
 ### Tests
 
-`npm test` runs 218 tests with Node's built-in runner. There is no browser and
+`npm test` runs 220 tests with Node's built-in runner. There is no browser and
 no test framework: the app's **real** modules are loaded under Node against a
 fake AWS SDK and a minimal fake browser environment (`test/helpers/`), so no
 new dependencies are needed and no network call is ever made. What it covers:
@@ -118,7 +118,7 @@ download path and large uploads still warrant a manual check before a release.
 To try it locally, serve the repository root and open it in a browser:
 
 ```bash
-python3 -m http.server 8765
+python3 -m http.server 8765 --bind 127.0.0.1
 # open http://localhost:8765/
 ```
 
