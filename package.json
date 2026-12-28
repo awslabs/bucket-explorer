@@ -27,7 +27,7 @@
     "esbuild": "0.28.2",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",
-    "vue": "3.5.47"
+    "vue": "3.5.48"
   },
   "overrides": {
     "minimatch": "^11.0.1"
